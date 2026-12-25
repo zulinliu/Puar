@@ -10,6 +10,11 @@ final class FinderAssistantTests: XCTestCase {
         return directory
     }
 
+    private var templatesDirectory: URL {
+        URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Resources/Finder/Templates", isDirectory: true)
+    }
+
     func testSelectionBackgroundAndMultiItemCopies() throws {
         let directory = try folder()
         let files = ["one file.txt", "两个.md"].map { directory.appendingPathComponent($0) }
@@ -41,8 +46,135 @@ final class FinderAssistantTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: existing), Data("keep".utf8))
         for file in files { XCTAssertNotNil(try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: String]) }
         for type in FinderFileTemplate.allCases where type != .json {
-            XCTAssertEqual(try type.create(in: directory).pathExtension, type.rawValue)
+            XCTAssertEqual(try type.create(in: directory, templatesDirectory: templatesDirectory).pathExtension, type.rawValue)
         }
+    }
+
+    func testOfficeTemplatesAreVerifiedAndCreatedExclusively() async throws {
+        let directory = try folder()
+        for type in [FinderFileTemplate.word, .excel, .powerPoint] {
+            let existing = directory.appendingPathComponent("未命名.\(type.rawValue)")
+            try Data("keep".utf8).write(to: existing)
+            let urls = try await withThrowingTaskGroup(of: URL.self) { group in
+                for _ in 0..<4 {
+                    group.addTask { try type.create(in: directory, templatesDirectory: self.templatesDirectory) }
+                }
+                var results = [URL]()
+                for try await result in group { results.append(result) }
+                return results
+            }
+            XCTAssertEqual(Set(urls.map(\.lastPathComponent)), Set((2...5).map { "未命名 \($0).\(type.rawValue)" }))
+            XCTAssertEqual(try Data(contentsOf: existing), Data("keep".utf8))
+            XCTAssertTrue(urls.allSatisfy { (try? Data(contentsOf: $0))?.starts(with: [0x50, 0x4b]) == true })
+        }
+    }
+
+    func testOfficeTemplateFailureDoesNotCreateAFile() throws {
+        let directory = try folder()
+        let emptyTemplates = try folder()
+        XCTAssertThrowsError(try FinderFileTemplate.word.create(in: directory, templatesDirectory: emptyTemplates))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path), [])
+        let corrupt = emptyTemplates.appendingPathComponent("Blank.xlsx")
+        try Data("bad".utf8).write(to: corrupt)
+        XCTAssertThrowsError(try FinderFileTemplate.excel.create(in: directory, templatesDirectory: emptyTemplates))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path), [])
+        let regularFile = directory.appendingPathComponent("not-a-directory")
+        try Data().write(to: regularFile)
+        XCTAssertThrowsError(try FinderFileTemplate.powerPoint.create(in: regularFile, templatesDirectory: templatesDirectory))
+    }
+
+    func testOOXMLTemplatesHaveDeterministicValidPackageStructure() throws {
+        let rebuilt = try folder()
+        let generator = templatesDirectory.deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("scripts/generate_finder_templates.py")
+        for _ in 0..<2 {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+            process.arguments = [generator.path, "--out", rebuilt.path]
+            try process.run()
+            process.waitUntilExit()
+            XCTAssertEqual(process.terminationStatus, 0)
+            for name in ["Blank.docx", "Blank.xlsx", "Blank.pptx"] {
+                XCTAssertEqual(try Data(contentsOf: templatesDirectory.appendingPathComponent(name)),
+                               try Data(contentsOf: rebuilt.appendingPathComponent(name)))
+            }
+        }
+
+        let inspect = #"""
+        import sys
+        from pathlib import Path
+        from xml.etree import ElementTree as ET
+        from zipfile import ZIP_STORED, ZipFile
+        for filename in sys.argv[1:]:
+            with ZipFile(filename) as archive:
+                names = archive.namelist()
+                assert names == sorted(names) and len(names) == len(set(names))
+                assert archive.comment == b''
+                for item in archive.infolist():
+                    assert item.compress_type == ZIP_STORED and not item.extra and not item.comment
+                    assert item.date_time == (1980, 1, 1, 0, 0, 0) and item.external_attr >> 16 == 0o100644
+                    assert item.file_size <= 262144
+                    raw = archive.read(item)
+                    assert b'\r' not in raw and b'<!DOCTYPE' not in raw.upper()
+                    ET.fromstring(raw)
+                assert '[Content_Types].xml' in names and '_rels/.rels' in names
+                if filename.endswith('.docx'):
+                    assert 'word/document.xml' in names
+                    assert b'<w:p' in archive.read('word/document.xml')
+                elif filename.endswith('.xlsx'):
+                    assert 'xl/workbook.xml' in names and 'xl/worksheets/sheet1.xml' in names
+                    assert b'Sheet1' in archive.read('xl/workbook.xml')
+                    assert b'<sheetData' in archive.read('xl/worksheets/sheet1.xml')
+                else:
+                    required = ('ppt/presentation.xml', 'ppt/_rels/presentation.xml.rels',
+                        'ppt/slides/slide1.xml', 'ppt/slides/_rels/slide1.xml.rels',
+                        'ppt/slideLayouts/slideLayout1.xml', 'ppt/slideLayouts/_rels/slideLayout1.xml.rels',
+                        'ppt/slideMasters/slideMaster1.xml', 'ppt/slideMasters/_rels/slideMaster1.xml.rels',
+                        'ppt/theme/theme1.xml')
+                    assert set(required).issubset(names)
+                    assert b'sldSz' in archive.read('ppt/presentation.xml')
+                    assert b'notesSz' in archive.read('ppt/presentation.xml')
+        """#
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        process.arguments = ["-c", inspect] + ["Blank.docx", "Blank.xlsx", "Blank.pptx"].map {
+            templatesDirectory.appendingPathComponent($0).path
+        }
+        try process.run()
+        process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 0)
+    }
+
+    func testPreferenceLegacyAndOfficeTemplateDecodingMatrix() throws {
+        func decode(_ json: String) throws -> FinderPreferences {
+            try JSONDecoder().decode(FinderPreferences.self, from: Data(json.utf8))
+        }
+        XCTAssertEqual(try decode("{}").templates, Set(FinderFileTemplate.allCases))
+        XCTAssertEqual(try decode("{\"templates\":null,\"officeTemplates\":null}").templates, Set(FinderFileTemplate.allCases))
+        XCTAssertEqual(try decode("{\"templates\":[],\"officeTemplates\":null}").templates, [])
+        XCTAssertEqual(try decode("{\"templates\":[\"md\"],\"officeTemplates\":null}").templates, [.markdown])
+        XCTAssertEqual(try decode("{\"officeTemplates\":[\"docx\",\"xlsx\",\"unknown\"]}").templates,
+                       [.text, .markdown, .json, .html, .word, .excel])
+        XCTAssertEqual(try decode("{\"templates\":[\"pptx\",\"md\",\"unknown\"],\"officeTemplates\":[\"txt\",\"pptx\"]}").templates,
+                       [.markdown, .powerPoint])
+        for json in ["{\"enabled\":null,\"openWith\":false,\"showOpenWithInMenu\":null}", "{\"applications\":null}"] {
+            XCTAssertNoThrow(try decode(json))
+        }
+        XCTAssertFalse(try decode("{\"openWith\":false}").openWith)
+        XCTAssertThrowsError(try decode("{\"templates\":[1]}"))
+        XCTAssertThrowsError(try decode("{\"officeTemplates\":\"docx\"}"))
+        XCTAssertThrowsError(try decode("{\"showOpenWithInMenu\":\"false\"}"))
+        XCTAssertThrowsError(try decode("{\"applications\":[{}]}"))
+
+        var preferences = try decode("{\"templates\":[\"txt\",\"docx\"],\"officeTemplates\":[\"pptx\"],\"showOpenWithInMenu\":false}")
+        let encoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(preferences)) as! [String: Any]
+        XCTAssertEqual(encoded["templates"] as? [String], ["txt"])
+        XCTAssertEqual(encoded["officeTemplates"] as? [String], ["docx", "pptx"])
+        XCTAssertEqual(encoded["showOpenWithInMenu"] as? Bool, false)
+        preferences.templates = []
+        let empty = try JSONSerialization.jsonObject(with: JSONEncoder().encode(preferences)) as! [String: Any]
+        XCTAssertEqual(empty["templates"] as? [String], [])
+        XCTAssertEqual(empty["officeTemplates"] as? [String], [])
     }
 
     func testRequestsAreSingleUseAndHonorLatestSettings() throws {
@@ -115,6 +247,14 @@ final class FinderAssistantTests: XCTestCase {
         prefs.applications[0].pinned = false
         prefs.copyNames = false
         prefs.templates = [.markdown]
+        prefs.showOpenWithInMenu = false
+        let hidden = try XCTUnwrap(menu())
+        XCTAssertNil(hidden.item(withTitle: "指定软件打开…"))
+        XCTAssertNil(hidden.item(withTitle: "指定软件打开"))
+        XCTAssertNil(hidden.items.first { $0.title.hasPrefix("用 ") })
+        XCTAssertTrue(FinderCommand.openApplication(app.id).allowed(in: prefs))
+        XCTAssertTrue(prefs.applications[0].pinned == false)
+        prefs.showOpenWithInMenu = true
         let modified = try XCTUnwrap(menu())
         XCTAssertNil(modified.item(withTitle: "复制文件名"))
         XCTAssertEqual(modified.item(withTitle: "新建文件")?.submenu?.items.map(\.title), ["Markdown (.md)"])

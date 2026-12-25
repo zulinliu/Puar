@@ -16,7 +16,8 @@ members = [root / name for name in ("Package.swift", "README.md", ".gitignore")]
 local_environment = root / ".codex/environments/environment.toml"
 if local_environment.exists():
     members.append(local_environment)
-folders = ["Resources", "Sources", "Tests", "script", "docs", "design"]
+folders = ["Resources", "Sources", "Tests", "script", "scripts", "docs", "design"]
+members.append(root / "LICENSE")
 if options.with_verification:
     folders.append("dist/verification")
 for folder in folders:

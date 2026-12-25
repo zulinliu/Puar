@@ -86,7 +86,7 @@ package enum FinderMenu {
         if preferences.sendToPhone, !selection.isContainer {
             add("快传到手机", "iphone.radiowaves.left.and.right", .perform(.sendToPhone), to: menu)
         }
-        if preferences.openWith {
+        if preferences.openWith && preferences.showOpenWithInMenu {
             func addApp(_ app: FinderApplication, to parent: NSMenu) {
                 let entry = item("用 \(app.name) 打开", .perform(.openApplication(app.id)))
                 if let url = app.url {
