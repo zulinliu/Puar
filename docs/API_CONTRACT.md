@@ -13,29 +13,51 @@
 
 | 新增属性 | 键 | 读取与写入 |
 | --- | --- | --- |
-| `avoidStageManager: Bool` | `windows.fullScreen.avoidStageManager` | 缺失或类型错误取 `false`，关闭保留宽度 |
+| `avoidStageManager: Bool` | `windows.fullScreen.avoidStageManager` | 缺失或类型错误取 `false`，关闭时位置与宽度同时置灰并保留值 |
+| `stageManagerSide: StageManagerSide` | `windows.fullScreen.stageManagerSide` | 字符串 `left` / `right`，分别显示「左侧」「右侧」。旧配置缺失、类型错误或未知值均取 `.left` |
 | `stageManagerWidth: Int` | `windows.fullScreen.stageManagerWidth` | 非布尔整数，缺失或非法取 110，读写均限 80…360 pt，步长 1 |
 | `ToolAction.window(.windowFullScreen)` 的快捷键 | `key.window.windowFullScreen` | 沿用 `KeyChord` JSON 的 `Data`；缺键走 `initial == nil`，清除写空 Data，恢复默认移除键 |
 
-### 可用区与方向
+### 可用区与手选位置
+
+`WindowOptions` 在「避开台前调度区域」旁提供「台前调度位置」选择器和「避让宽度」。选择器绑定 `WindowManager.stageManagerSide`，统一写枚举 `rawValue`。`UserDefaults` 按字符串读取。若偏好经 Codable 快照传递，`stageManagerSide` 同样编码为字符串，父对象在 `init(from:)` 对此字段单独容错，缺键、null、错型或未知 rawValue 均回退 `.left`，其余字段独立解码。恢复默认同时重置为关闭、左侧、110 pt。
+
+macOS 15+ 的 `com.apple.WindowManager` 已核验项 `GloballyEnabled` 和 `AutoHide` 仅涉及启用与可见性，缺少可靠的条带侧别。位置来源限定为用户选择。此项简报语义变更待老板在设计定稿门禁最终确认。
 
 新增下列内部契约，参数与返回均在 AX 全局逻辑点坐标系。`WindowCoordinates.displays` 已将 `NSScreen.visibleFrame` 相对主屏顶部翻转，`visibleAreas` 已排序。禁止二次翻转、重复扣菜单栏或按背板倍率放大宽度。
 
 ```swift
-enum StageManagerSide { case left, right }
+enum StageManagerSide: String, Codable { case left, right }
 // WindowManager 新增静态方法
-static func stageManagerSide(dockOrientation: String?) -> StageManagerSide
 static func fullScreenFrame(in area: CGRect, avoiding: Bool, width: Int, side: StageManagerSide) -> CGRect?
 ```
 
 1. `perform(_:on:)` 继续处理模块、前台应用、忽略列表、AX 授权和焦点。`execute(_:on:screens:)` 先经原 `destination` 过滤 `isWindowArea`，调用 `screenIndex(for:in:)` 取与窗口交集最大者，同面积选距窗口中心最近者，仍并列取排在前者。负坐标正常，热拔插后按最新屏幕重算。无有效屏或窗口返回 `.noWindow`。
-2. 仅 `.windowFullScreen` 且开启避让时，每次读 `CFPreferencesCopyAppValue("orientation" as CFString, "com.apple.dock" as CFString) as? String`。`left → .right`，`right / bottom / nil / 未知 → .left`。这是程序坞位置代理规则，系统没有在本契约中保证条带几何。`com.apple.WindowManager` 的 `GloballyEnabled` 指示总开关，`AutoHide` 涉及可见性，均不代表侧别。显式预留由用户控制，读取失败也按左侧执行。实机按左、右、底部和自动隐藏分别比对。
+2. 仅 `.windowFullScreen` 调用 `fullScreenFrame(in: area, avoiding: avoidStageManager, width: stageManagerWidth, side: stageManagerSide)`。各屏使用同一手选侧别。移动程序坞或切换台前调度可见性后，按最新可用区和原选择计算。
 3. `fullScreenFrame` 对非有限、空或负尺寸返回 nil。关闭时返回 `area`。开启时 `d = min(CGFloat(min(360, max(80, width))), max(0, area.width - 1))`。左侧 `x = area.minX + d`，右侧 `x = area.minX`，宽 `area.width - d`，y 与高度沿用。小于等于 1 pt 时原样返回。例：`(-1440,24,1440,876)` 扣 110 后左侧 x 为 −1330、右侧为 −1440，宽均为 1330。
 4. 继续走 `ManagedWindow.constrained(_:within:)` 和 `WindowManager.apply`；本地最小尺寸迫使占用留白时优先确保窗口可见，尺寸无法满足时沿用 `.notResizable`。历史仍按首次实际变化保存，部分 AX 写入也保留还原点。原 18 项与拖动预览不进入新计算。
 
 ### 热键与错误状态
 
 `WindowCommand.binding` 新映射 `kVK_Space`（49）和「空格」，`chord` 沿用 `UInt32(controlKey | optionKey)`（6144）。`Shortcuts.swift` 的 `ToolAction.initial` 为窗口项返回 nil。`SettingsView.swift` 中有文件私有的顶层 `ChordRecorder`，其 `Input.keyDown` / `performKeyEquivalent` 与 `Shortcuts.recordBinding` 一并汇入 `accept(_:for:)`。`KeyChord(event:)` 已识别空格，`sameBinding` 只比较 code 和 modifiers。
+
+#### macOS 15+ 系统热键复测
+
+在系统设置的「键盘 → 键盘快捷键」核对输入源与聚焦的实际组合。调用 `CopySymbolicHotKeys`，在 `noErr` 时逐行取 `kHISymbolicHotKeyEnabled`、`kHISymbolicHotKeyCode`、`kHISymbolicHotKeyModifiers`。记录 OS 版本、启用状态及两个数值。下表实测来自 macOS 26.7.4，功能名按常见设置标注，其他版本和自定义映射以当机读数为准。停用推荐键的情形使用注入样本复测。
+
+| 用途或样本 | 组合 | keyCode | Carbon modifiers（十进制 / 十六进制） | enabled | 对推荐键的预检断言 |
+| --- | --- | --- | --- | --- | --- |
+| 上一个输入源 | `⌃Space` | 49 | 4096 / 0x1000 | true | 掩码不同，放行此行 |
+| 下一个输入源 / 推荐键 | `⌃⌥Space` | 49 | 6144 / 0x1800 | true | 精确冲突，提示并阻止注册 |
+| Spotlight | `⌘Space` | 49 | 256 / 0x0100 | true | 掩码不同，放行此行 |
+| Finder 搜索 | `⌥⌘Space` | 49 | 2304 / 0x0900 | true | 掩码不同，放行此行 |
+| 其他启用样本 | `⌃⌘Space` | 49 | 4352 / 0x1100 | true | 掩码不同，放行此行 |
+| 停用样本 | `⌃⇧Space` | 49 | 4608 / 0x1200 | false | 丢弃此行 |
+| 推荐键停用（注入） | `⌃⌥Space` | 49 | 6144 / 0x1800 | false | 丢弃此行，若无其他冲突则尝试注册 |
+
+使用 Carbon 位值 `cmdKey=256`、`shiftKey=512`、`optionKey=2048`、`controlKey=4096`。系统冲突当且仅当存在 `enabled == true && code == chord.code && modifiers == chord.modifiers` 的有效行。测试逐行输入、混合启停同键、改标签、同掩码异键码、增减修饰键、缺字段及 API 读取失败。断言任一精确启用项即阻断，标签无关，停用或残缺行过滤，列表不可用时继续检查独占注册结果。另断言录键事件生成 49/6144，注册失败保留原引用及持久化值，释放冲突后可重试。
+
+#### 录键与注册
 
 | 时点 | 判定与可观察结果 |
 | --- | --- |
@@ -118,10 +140,10 @@ static func fullScreenFrame(in area: CGRect, avoiding: Bool, width: Int, side: S
 
 采用一个短期集成分支。由〔CEO〕控制队列和审批，以下均为计划。工作区昵称与本地分支可相差工具自动添加的命名前缀，变基前核对实际 ref。
 
-1. `design-three-modules` 提供设计、契约和校验入口。全新 `qa-design-three-modules` 前置评审后，设计分支变基最新 `main`，跑 `./scripts/validate.sh`，串行合入 `main`。从该提交创建 `feat/three-modules-enhancement`，三个模块的实现 PR 均指向此分支。设计与契约入主干前不开双端并行。
+1. `design-three-modules` 提供设计、契约和校验入口。全新 `qa-design-three-modules-<轮次>` 前置评审后，设计分支变基最新 `main`，按第 5 节门禁校验，串行合入 `main`。从该提交创建 `feat/three-modules-enhancement`，三个模块的实现 PR 均指向此分支。设计与契约入主干前不开双端并行。
 2. 每次只接收一个 PR。子分支变基最新集成头，校验后快进合入，再处理下一个。先处理窗口的编译依赖，再集成 Finder 与截图。只对文件完全独立且上游契约已可编译的内容并行。复杂后端先经〔CTO〕核方案、〔CEO〕准开工。每个子工作区独立使用本地 `.build` 和 `dist`，复用 Xcode、Swift 6、Python 3.9+，无额外私有环境配置。
 3. 同步 `ctop007:main` 时先暂停队列，核对上游差异，经独立同步分支按同一变基、校验、审批顺序更新个人 `main`。由队列负责人协调集成分支基于新 `main` 一次变基并重验，活动分支依次重放各自增量。冲突退回后提交方处理，契约变更经〔CEO〕批准、〔CTO〕更新合入后双端同步。避免各模块各自合并上游或覆盖共享历史。
-4. 冻结集成头，全新 `qa-three-modules-<轮次>` 在完整树盲审，测试与报告排队合入。终审经老板确认，集成分支变基最新 `main`，复跑默认、全量和受影响实机项，再由〔CEO〕串行合入。基线变化须复核受影响路径。合入及删除子工作区前关闭各自启动的进程。
+4. 冻结集成头，全新 `qa-three-modules-<轮次>` 在完整树盲审，测试与报告排队合入。终审经老板确认，集成分支变基最新 `main`，复跑默认、扫描、全量和受影响实机项，再由〔CEO〕串行合入。基线变化须复核受影响路径。合入及删除子工作区前关闭各自启动的进程。
 
 | 归属 | 代码与依赖边界 |
 | --- | --- |
@@ -134,6 +156,21 @@ static func fullScreenFrame(in area: CGRect, avoiding: Bool, width: Int, side: S
 窗口枚举与 `SettingsView.swift` 的两个穷举 switch 有编译依赖。先由前端在 `fe-window-prepare` 保留既有映射、为新增调整项预留通用分组和图标回退，再合窗口枚举及 `WindowManagementTests.testMagnetKeyboardMap` 的新增键码（插在 Return 与 C 之间），最后由前端收回显式穷举并完成控件。`WindowLayoutGridTests` 检查导航及紧凑宽度，`DesignShowcaseSnapshotTests` 的明暗设置清单随截图页更新。`WorkspaceNavigationTests`、`ShellHostTests`、`FinderAssistantTests`、`FinderSettingsTests`、`RegionToolbarTests`、`PinWindowTests` 及独立宿主均纳入调用点核对。
 
 ## 5. 校验入口与现有脚本清单
+
+### 设计阶段与三模块合入门禁（待老板定稿确认）
+
+`./scripts/validate.sh`（定向测试、注释检查、构建）与 `./scripts/validate.sh --scan` 均须退出 0。`./scripts/validate.sh --full` 原样执行无过滤 `swift test` 并透传退出码。按以下基线要求零新增失败，三模块新增与关联测试 100% 通过。关联用例跳过或缺少可比结果须补验。
+
+**基线既有失败（与三模块解耦、另开任务跟踪）**。首轮评审在 `main` @ `2a95274` 与设计分支均复现退出 1，427 项、37 跳过、2 个用例共 3 处断言失败。整仓全绿由基线修复任务闭环。
+
+| 测试用例 | 基线文件与断言 |
+| --- | --- |
+| `RecordingLayoutTests/testLargeSelectionKeepsStartAndCancelReachableOverFloatingWindows` | `RecordingLayoutTests.swift:64`，浮窗前后层级 |
+| `Wave4QualityAndIntegrationTests/testReadingViewPreservesCodeWhitespaceAndAlignsMarkdownColumns` | `Wave4QualityAndIntegrationTests.swift:415`、`:417`，代码行与表格文字可访问性 |
+
+同一系统、工具链、屏幕及权限条件下比较基线与候选的用例名、断言位置、失败原因和跳过明细。任一新增失败、同名用例新增断言失败、构建或测试中断均阻断。保留完整原始输出，已有失败消失时单独记录，禁止按失败总数抵消。更新 `main` 后重新核对差异。
+
+### 运行方式
 
 从 Git 工作树运行 `./scripts/validate.sh`。基线 `git ls-files script/` 实得 **18** 个文件，简报记为 20。下表按实际文件逐一列出。`scripts/` 是新增封装目录。
 
@@ -161,4 +198,10 @@ static func fullScreenFrame(in area: CGRect, avoiding: Bool, width: Int, side: S
 - 默认 / `--quick` 执行扫描、Swift 注释检查、`swift build`（含类型检查）和定向 `swift test --filter`。窗口几何、布局导航和快捷键迁移取自窗口测试；截图覆盖多屏裁剪与坐标；设置覆盖 Finder 存储读写、权限失败重试与设置路由。截图和设置宿主脚本没有独立无头模式，快速组用对应逻辑测试，签名交互留给 GUI。后续将新增纯逻辑用例加入快速组。
 - `--full` 运行同样的扫描、静态检查和构建，改跑无过滤 `swift test`，包含需要可用桌面的 AppKit 用例。单列 XCTest 跳过原因。`--gui` 检查三个目标宿主用例确有通过记录，需先由 `script/build_and_run.sh --package` 生成同一提交的候选包和 ZIP，再运行快速组与上表三项 GUI 脚本。Intel 另做原生架构窗口实测。`--help` 显示参数。成功 0，参数错误 2，扫描或前提失败 1，构建和子脚本错误透传非零，命令缺失 127。退出 0 仅说明当前模式完成，实机权限、跳过项和发布包另验。
 - `--scan` 独立扫描 Git 已跟踪与未忽略新文件的工作树内容、相对文件名与符号链接目标。覆盖凭据模式、邮箱、主目录、常见网络地址与域名、私有模型配置规则。`PUAR_SCAN_TERMS_FILE` 可指向仓外逐行纯文本词表，补齐特定名称。既有公开网段、合成测试数据、代码标识符按文件绑定命中规则与完整原行集合的 SHA-256，新增或改写匹配行需逐项复核。通用规则也覆盖脚本自身。图片、编译资源与压缩依赖按二进制计数，来源与载荷另审。暂存与工作树一致后再验，另查提交消息和发布归档。
-- `script/package_source.py` 当前白名单含 `script`、`Resources`、`Sources`、`Tests`、`docs` 等，缺 `scripts` 和根 `LICENSE`。发布前补齐校验入口、生成器及许可证并重跑源码净室验证；Git 检出与源码 ZIP 分别验收，后者按 README 构建。
+- OOXML 每个 XML 和 rels 部件在解析前检查原文，CR 与 CRLF 均拦截。相对和绝对符号链接按解析后的仓库边界检查，越界、断链、不可读、无法解析、链接替代已跟踪父目录以及模板链接均报错退出。仅检查链接文本与位置，报告隐藏外部目标。发布产物另需仓外受限词表和解包净室复核。
+
+### Finder 实现合入前的强制配套改动
+
+1. `script/package_source.py` 当前递归收录 `Resources/`，白名单缺 `scripts/` 和根 `LICENSE`。Finder 实现 PR 必须补齐白名单，逐项核对源码 ZIP 中的 `LICENSE`、可执行的 `scripts/validate.sh`、`scripts/generate_finder_templates.py` 和 `Resources/Finder/Templates/` 中的 `Blank.docx`、`Blank.xlsx`、`Blank.pptx`。任一缺失阻断 Finder 合入。
+2. 从候选树打包应用及源码 ZIP，在全新临时目录仅解压源码包，按 README 重建。运行包内生成器输出至空目录，三份模板逐字节对照源包、重建应用与候选发布包。结合仓外受限词表复核解包内容和模板元数据。
+3. 运行 `python3 script/verify_source.py` 核对签名、重建载荷与源码重新归档 SHA-256 一致性，记录每项结果。Git 工作树的 `--scan` 在完整检出中执行，源码 ZIP 净室重建独立验收。

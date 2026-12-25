@@ -56,6 +56,20 @@ def scan(name, text):
             if pattern.search(line):
                 findings.setdefault(name, []).append((number, rule, line))
 
+root_dir = Path.cwd()
+
+def check_link(path, name):
+    # 只检查链接文本和目标位置，不打开目标。先判定边界，再检查仓内目标的可读性。
+    try:
+        scan(name, os.readlink(path))
+        target = path.resolve(strict=False)
+        if not target.is_relative_to(root_dir):
+            failures.append((name, 0, '符号链接越出仓库，已拦截，未读取目标内容'))
+        elif not os.access(target, os.R_OK):
+            failures.append((name, 0, '符号链接目标不存在或不可读，已拦截'))
+    except (OSError, RuntimeError):
+        failures.append((name, 0, '符号链接无法解析，已拦截'))
+
 # 只在内存中读约定部件。拒绝额外属性、外部目标与非确定时间。
 parts = {
     '.docx': {'word/document.xml'},
@@ -66,7 +80,7 @@ parts = {
               'ppt/slideMasters/slideMaster1.xml', 'ppt/slideMasters/_rels/slideMaster1.xml.rels'},
 }
 
-def check_template(path):
+def check_template(path, name):
     expected = parts[path.suffix.lower()] | {'[Content_Types].xml', '_rels/.rels'}
     with ZipFile(path) as archive:
         if archive.comment or archive.namelist() != sorted(expected):
@@ -76,7 +90,10 @@ def check_template(path):
                     or entry.external_attr >> 16 != 0o100644 or entry.orig_filename != entry.filename
                     or entry.compress_type != ZIP_STORED or entry.flag_bits or entry.file_size > 262144):
                 raise ValueError('metadata')
+            part = name + '!' + entry.filename
             xml = archive.read(entry).decode('utf-8')
+            if '\r' in xml:
+                failures.append((part, 0, 'OOXML 部件含 CR，换行仅允许 LF'))
             if '<!' in xml or '<?' in xml.lstrip().removeprefix('<?xml '):
                 raise ValueError('XML declaration')
             root = ET.fromstring(xml)
@@ -85,7 +102,6 @@ def check_template(path):
                     raise ValueError('external target')
                 if node.tag.rsplit('}', 1)[-1].lower() in {'creator', 'lastmodifiedby', 'company', 'author', 'created', 'modified'}:
                     raise ValueError('personal property')
-            part = str(path) + '!' + entry.filename
             scan(part, xml)
             if '&#' in xml:
                 scan(part, ET.tostring(root, encoding='unicode'))
@@ -98,14 +114,17 @@ for raw_path in sorted(set(paths.split(b'\0')) - {b''}):
     if any(pattern.search(name) for pattern in patterns.values()):
         failures.append(('[redacted]', 0, 'filename'))
         name = '[redacted]'
-    if path.is_symlink():
+    # 已跟踪目录可能在工作树中被替换为链接。先从根向下检查，避免通过父目录读取外部文件。
+    if any(parent.is_symlink() for parent in reversed(path.parents)):
+        failures.append((name, 0, '父目录为符号链接，已拦截，未读取目标内容'))
+    elif path.is_symlink():
         if path.suffix.lower() in parts:
             failures.append((name, 0, 'OOXML symlink'))
-        scan(name, os.readlink(path))
+        check_link(path, name)
     elif path.suffix.lower() in parts:
         office_count += 1
         try:
-            check_template(path)
+            check_template(path, name)
         except (BadZipFile, ValueError, ET.ParseError, RuntimeError):
             failures.append((name, 0, 'OOXML'))
     else:
@@ -152,12 +171,13 @@ for name, matches in findings.items():
     digest = hashlib.sha256(''.join(records).encode()).hexdigest()
     if digest != reviewed.get(name):
         failures.extend((name, number, rule) for number, rule, _ in matches)
-print(f'Scan: text={text_count} binary={binary_count} OOXML={office_count} reviewed={len(findings.keys() & reviewed.keys())}')
+print(f'工作树初筛：文本 {text_count}，二进制仅计数 {binary_count}，OOXML {office_count}，已有指纹文件 {len(findings.keys() & reviewed.keys())}')
+print('发布产物净室复核另行执行，需仓外受限词表与解包复核。')
 for name, number, rule in failures:
     print(f'{name}:{number} [{rule}]')
 if failures:
-    raise SystemExit('Scan failed')
-print('Scan passed')
+    raise SystemExit('工作树初筛失败')
+print('工作树初筛通过')
 PY
 
 if [[ "$mode" == --scan ]]; then exit 0; fi
