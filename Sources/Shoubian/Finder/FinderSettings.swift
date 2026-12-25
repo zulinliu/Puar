@@ -128,33 +128,27 @@ final class FinderSettingsModel: ObservableObject {
 
 enum FinderOpenWithBanner: Equatable {
     case disabled
-    case hiddenInMenu
 
     var message: String {
         switch self {
-        case .disabled: "指定软件打开已关闭"
-        case .hiddenInMenu: "已从右键菜单隐藏"
+        case .disabled: "已关闭『指定软件打开』菜单，已固定常用软件仍在一级菜单可用"
         }
     }
 
     var actionTitle: String {
         switch self {
         case .disabled: "开启"
-        case .hiddenInMenu: "恢复显示"
         }
     }
 
     static func resolve(for preferences: FinderPreferences) -> Self? {
         guard preferences.enabled else { return nil }
-        if !preferences.openWith { return .disabled }
-        if !preferences.showOpenWithInMenu { return .hiddenInMenu }
-        return nil
+        return preferences.openWith ? nil : .disabled
     }
 
     func restore(_ preferences: inout FinderPreferences) {
         switch self {
         case .disabled: preferences.openWith = true
-        case .hiddenInMenu: preferences.showOpenWithInMenu = true
         }
     }
 }
@@ -200,8 +194,7 @@ struct FinderSettings: View {
     }
 
     private var menuOptions: some View {
-        let showOpenWithEnabled = model.preferences.enabled && model.preferences.openWith
-        return PreferenceCard {
+        PreferenceCard {
             PreferenceSwitch(title: "显示右键菜单", enabled: model.flag(\.enabled))
             PreferenceRule()
             VStack(spacing: 0) {
@@ -209,17 +202,12 @@ struct FinderSettings: View {
                 PreferenceRule()
                 PreferenceSwitch(title: "复制文件名", icon: "doc.on.doc", enabled: model.flag(\.copyNames))
                 PreferenceRule()
-                PreferenceSwitch(title: "指定软件打开", icon: "macwindow", enabled: model.flag(\.openWith))
-                PreferenceRule().padding(.leading, 37)
                 PreferenceSwitch(
-                    title: "在右键菜单中显示『指定软件打开』",
-                    detail: "仅控制访达菜单显示，常用软件、固定状态和排序会保留",
-                    enabled: model.flag(\.showOpenWithInMenu)
+                    title: "指定软件打开",
+                    detail: "关闭时仅隐藏「指定软件打开」子菜单，已固定常用软件仍在一级菜单可用",
+                    icon: "macwindow",
+                    enabled: model.flag(\.openWith)
                 )
-                .padding(.leading, 37)
-                .opacity(showOpenWithEnabled ? 1 : 0.6)
-                .disabled(!showOpenWithEnabled)
-                .accessibilityHint("仅控制访达右键菜单是否显示，不会清空常用软件、固定状态和排序")
                 PreferenceRule()
                 PreferenceSwitch(title: "新建文件", icon: "document.badge.plus", enabled: model.flag(\.newFile))
                 PreferenceRule()

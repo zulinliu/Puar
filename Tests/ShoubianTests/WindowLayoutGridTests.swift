@@ -32,8 +32,8 @@ final class WindowLayoutGridTests: XCTestCase {
         XCTAssertNil(WindowLayoutGrid.neighbor(of: .restore, horizontal: 0, vertical: 1, mode: multi))
     }
 
-    func testStageManagerLabelsWidthDraftAndShortcutPreflight() {
-        XCTAssertEqual(StageManagerSide.auto.settingsTitle, "自动（按程序坞推断）")
+    func testStageManagerLabelsWidthDraftAndRecommendedChord() {
+        XCTAssertEqual(StageManagerSide.auto.settingsTitle, "自动")
         XCTAssertEqual(StageManagerSide.left.settingsTitle, "左侧")
         XCTAssertEqual(StageManagerSide.right.settingsTitle, "右侧")
 
@@ -55,32 +55,67 @@ final class WindowLayoutGridTests: XCTestCase {
 
         let recommended = WindowCommand.windowFullScreen.chord
         XCTAssertEqual(recommended.display, "⌃⌥空格")
-        XCTAssertEqual(ShortcutPreflight.recommendedChord(for: .window(.windowFullScreen)), recommended)
-        XCTAssertNil(ShortcutPreflight.recommendedChord(for: .window(.maximize)))
-        XCTAssertNil(ShortcutPreflight.conflictMessage(
-            for: .window(.windowFullScreen),
-            chords: [.window(.windowFullScreen): recommended],
-            systemBindings: [KeyChord(code: 49, modifiers: 256, label: "")]
-        ))
-        XCTAssertEqual(
-            ShortcutPreflight.conflictMessage(
-                for: .window(.windowFullScreen),
-                chords: [:],
-                systemBindings: [KeyChord(code: 49, modifiers: 6144, label: "")]
-            ),
-            "此组合键已用于系统快捷键。请检查键盘快捷键中的输入法或聚焦，或换一个组合键"
-        )
-        XCTAssertEqual(
-            ShortcutPreflight.conflictMessage(
-                for: .window(.windowFullScreen),
-                chords: [.window(.center): recommended],
-                systemBindings: [KeyChord(code: 49, modifiers: 6144, label: "")]
-            ),
-            ShortcutPreflight.appConflictMessage
-        )
+        XCTAssertEqual(ToolAction.window(.windowFullScreen).recommendedChord, recommended)
+        XCTAssertNil(ToolAction.window(.maximize).recommendedChord)
 
         for query in ["窗口全屏", "台前调度", "避让", "⌃⌥空格"] {
             XCTAssertTrue(PreferencePage.matching(query).contains(.windows), query)
+        }
+    }
+
+    func testStageManagerOptionsRenderCleanlyInLightAndDark() async throws {
+        _ = NSApplication.shared
+        let root = ProcessInfo.processInfo.environment["SHOUBIAN_WINDOW_LAYOUT_DIR"].map { URL(fileURLWithPath: $0) }
+        if let root { try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true) }
+
+        for avoiding in [false, true] {
+            let suite = UUID().uuidString
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let manager = WindowManager(defaults: defaults)
+            manager.avoidStageManager = avoiding
+            manager.stageManagerSide = avoiding ? .left : .right
+            manager.stageManagerWidth = 140
+
+            for (widthLabel, width) in [("desktop", CGFloat(620)), ("compact", CGFloat(480))] {
+                for scheme in [ColorScheme.light, .dark] {
+                    let variant = "options-\(avoiding ? "on" : "off")-\(widthLabel)-\(scheme)"
+                    let content = WindowOptions(manager: manager)
+                        .frame(width: width)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(16)
+                        .background(HandworkStyle.canvas)
+                        .defaultAppStorage(defaults)
+                        .environment(\.colorScheme, scheme)
+                        .environment(\.locale, Locale(identifier: "zh_CN"))
+                        .environment(\.appearsActive, true)
+                    let host = NSHostingView(rootView: content)
+                    let window = NSWindow(contentRect: .init(origin: .zero, size: host.fittingSize),
+                                          styleMask: .borderless, backing: .buffered, defer: false)
+                    window.isReleasedWhenClosed = false
+                    defer { window.close() }
+                    window.appearance = NSAppearance(named: scheme == .light ? .aqua : .darkAqua)
+                    window.contentView = host
+                    host.appearance = window.appearance
+                    window.setContentSize(host.fittingSize)
+                    for _ in 0..<3 {
+                        host.layoutSubtreeIfNeeded()
+                        host.displayIfNeeded()
+                        try await Task.sleep(for: .milliseconds(16))
+                    }
+                    XCTAssertEqual(host.bounds.width, width + 32, variant)
+                    XCTAssertGreaterThan(host.bounds.height, 180, variant)
+                    XCTAssertLessThan(host.bounds.height, 500, variant)
+                    XCTAssertEqual(manager.stageManagerSide, avoiding ? .left : .right, variant)
+                    XCTAssertEqual(manager.stageManagerWidth, 140, variant)
+                    if let root {
+                        let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                        host.cacheDisplay(in: host.bounds, to: bitmap)
+                        try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+                            .write(to: root.appendingPathComponent(variant + ".png"), options: .atomic)
+                    }
+                }
+            }
         }
     }
 

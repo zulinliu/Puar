@@ -36,7 +36,7 @@ enum PreferencePage: String, CaseIterable {
         case .clipboard: "剪切板 历史保留时间 排除应用 粘贴 面板位置 快捷剪贴板"
         case .ai: "模型 服务商 接口 API Key 密钥 OpenAI Anthropic Claude Gemini DeepSeek 本地模型"
         case .routing: "网络代理 健康检查 故障切换 节点组 延迟 探测间隔"
-        case .finder: "Finder 访达 拷贝路径 复制文件名 指定软件打开 右键菜单显示 常用软件 新建文件 Word Excel PPT docx xlsx pptx 快传到手机"
+        case .finder: "Finder 访达 拷贝路径 复制文件名 指定软件打开 常用软件 新建文件 Word Excel PPT docx xlsx pptx 快传到手机"
         case .translation: "默认译文 目标语言 划词翻译 翻译服务 同时对照 选中图标 翻译小图标 浮标 鼠标选词 EasyDict"
         case .data: "本地存储 导出 备份 系统运行日志 日志目录 恢复默认 重置 数据目录"
         case .about: "关于设置 版本 检查更新 软件更新 升级 诊断信息 反馈 GitHub"
@@ -70,7 +70,6 @@ struct SettingsView: View {
     @State private var shortcutQuery = ""
     @State private var preferenceQuery = ""
     @State private var priorShortcutError: String?
-    @State private var recommendedConflicts: [ToolAction: String] = [:]
     @State private var diagnosticCopySucceeded: Bool?
 
     private var page: PreferencePage { PreferencePage(rawValue: app.settingsPage) ?? .general }
@@ -158,7 +157,6 @@ struct SettingsView: View {
             diagnosticCopySucceeded = nil
             if page != .shortcuts { shortcutQuery = "" }
             stopRecording()
-            refreshRecommendedConflicts()
         }
         .onChange(of: app.requestedShortcut, initial: true) {
             guard let action = app.requestedShortcut else { return }
@@ -166,21 +164,12 @@ struct SettingsView: View {
             preferenceQuery = ""
             shortcutQuery = WorkspaceCommand.tool(action).title
             app.requestedShortcut = nil
-            refreshRecommendedConflicts()
-        }
-        .onChange(of: recordingKey) {
-            if recordingKey != nil { refreshRecommendedConflicts() }
-        }
-        .onChange(of: keys.chords) {
-            refreshRecommendedConflicts()
         }
         .onAppear {
             login.refresh()
-            refreshRecommendedConflicts()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             login.refresh()
-            refreshRecommendedConflicts()
         }
         .onDisappear(perform: stopRecording)
     }
@@ -455,21 +444,9 @@ struct SettingsView: View {
         }
     }
 
-    private func refreshRecommendedConflicts() {
-        let systemBindings = Shortcuts.systemBindings()
-        var next: [ToolAction: String] = [:]
-        for action in ToolAction.allCases where ShortcutPreflight.recommendedChord(for: action) != nil {
-            if let message = ShortcutPreflight.conflictMessage(for: action, chords: keys.chords,
-                                                               systemBindings: systemBindings) {
-                next[action] = message
-            }
-        }
-        recommendedConflicts = next
-    }
-
     private func shortcutRow(_ action: ToolAction) -> some View {
         let chord = keys.chords[action]
-        let recommended = ShortcutPreflight.recommendedChord(for: action)
+        let recommended = action.recommendedChord
         let showsRecommended = recommended != nil && (chord == nil || recordingKey == action)
         return VStack(alignment: .trailing, spacing: 0) {
             PreferenceRow(page == .shortcuts ? WorkspaceCommand.tool(action).title : action.title, icon: action.settingsSymbol) {
@@ -545,19 +522,13 @@ struct SettingsView: View {
                     .padding(.horizontal, 16).padding(.bottom, showsRecommended ? 4 : 9)
             }
             if showsRecommended, let recommended {
-                VStack(alignment: .trailing, spacing: 3) {
-                    HStack(spacing: 5) {
-                        Text("推荐组合键")
-                            .font(HandworkStyle.caption)
-                            .foregroundStyle(HandworkStyle.textSecondary)
-                        HandworkKeycap(text: recommended.display)
-                    }
-                    if let conflict = recommendedConflicts[action] {
-                        Text(conflict)
-                            .font(HandworkStyle.caption)
-                            .foregroundStyle(HandworkStyle.warningInk)
-                            .multilineTextAlignment(.trailing)
-                            .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 6) {
+                    Text("推荐组合键")
+                        .font(HandworkStyle.caption)
+                        .foregroundStyle(HandworkStyle.textSecondary)
+                    RecommendedChordButton(actionTitle: action.title, chord: recommended) {
+                        if recordingKey != action { stopRecording() }
+                        commit(recommended, for: action)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
@@ -568,9 +539,13 @@ struct SettingsView: View {
 
     private func accept(_ chord: KeyChord, for action: ToolAction) {
         guard recordingKey == action else { return }
+        commit(chord, for: action)
+    }
+
+    private func commit(_ chord: KeyChord, for action: ToolAction) {
         if keys.set(action, chord) {
             priorShortcutError = nil
-            stopRecording()
+            if recordingKey == action { stopRecording() }
             keys.sync(app.hotKeyEnabled)
         }
     }
@@ -581,6 +556,38 @@ struct SettingsView: View {
         priorShortcutError = nil
         recordingKey = nil
         keys.recordBinding = nil
+    }
+}
+
+private struct RecommendedChordButton: View {
+    let actionTitle: String
+    let chord: KeyChord
+    let action: () -> Void
+    @State private var hovered = false
+    @Environment(\.displayScale) private var scale
+
+    var body: some View {
+        let shape = HandworkStyle.shape(HandworkStyle.Radius.button)
+        Button(action: action) {
+            HStack(spacing: 5) {
+                HandworkKeycap(text: chord.display)
+                Text("绑定")
+                    .font(HandworkStyle.caption)
+                    .foregroundStyle(hovered ? HandworkStyle.inkAccent : HandworkStyle.textSecondary)
+            }
+            .padding(.horizontal, 6)
+            .frame(minHeight: 22)
+            .background(hovered ? HandworkStyle.softAccent : HandworkStyle.surfaceElevated, in: shape)
+            .overlay {
+                shape.strokeBorder(hovered ? HandworkStyle.accent.opacity(0.45) : HandworkStyle.stroke,
+                                   lineWidth: HandworkStyle.hairline(scale))
+            }
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .help("直接绑定推荐组合键 \(chord.display)")
+        .accessibilityLabel("绑定「\(actionTitle)」推荐组合键 \(chord.display)")
     }
 }
 

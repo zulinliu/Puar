@@ -30,7 +30,7 @@ struct WindowWorkspaceView: View {
 extension StageManagerSide {
     var settingsTitle: String {
         switch self {
-        case .auto: "自动（按程序坞推断）"
+        case .auto: "自动"
         case .left: "左侧"
         case .right: "右侧"
         }
@@ -52,35 +52,13 @@ enum StageManagerWidthInput {
     }
 }
 
-enum ShortcutPreflight {
-    static let recommendedWindowFullScreenChord = WindowCommand.windowFullScreen.chord
-    static let systemConflictMessage = "此组合键已用于系统快捷键。请检查键盘快捷键中的输入法或聚焦，或换一个组合键"
-    static let appConflictMessage = "推荐组合键 ⌃⌥空格 已被 Puar 中的其他命令使用，请换一个组合键"
-
-    static func recommendedChord(for action: ToolAction) -> KeyChord? {
-        action == .window(.windowFullScreen) ? recommendedWindowFullScreenChord : nil
-    }
-
-    static func conflictMessage(
-        for action: ToolAction,
-        chords: [ToolAction: KeyChord],
-        systemBindings: [KeyChord]
-    ) -> String? {
-        guard let recommended = recommendedChord(for: action) else { return nil }
-        if chords.contains(where: { $0.key != action && $0.value.sameBinding(recommended) }) {
-            return appConflictMessage
-        }
-        if systemBindings.contains(where: { $0.sameBinding(recommended) }) {
-            return systemConflictMessage
-        }
-        return nil
+extension ToolAction {
+    var recommendedChord: KeyChord? {
+        self == .window(.windowFullScreen) ? WindowCommand.windowFullScreen.chord : nil
     }
 }
 
 struct WindowOptions: View {
-    private static let stageManagerNote =
-        "macOS 15+ 未提供台前调度左右侧公开偏好；自动模式按程序坞方向推断（左→右、右/底/未知→左），若实际位于另一侧可手动改为左侧或右侧"
-
     @ObservedObject var manager: WindowManager
     @State private var runningApps: [NSRunningApplication] = []
     @State private var trusted = AXIsProcessTrusted()
@@ -132,24 +110,19 @@ struct WindowOptions: View {
                 widthText = String(manager.stageManagerWidth)
             }
         )
-        return PreferenceCard("窗口全屏") {
+        return PreferenceCard("台前调度避让") {
             PreferenceSwitch(title: "避开台前调度区域", enabled: $manager.avoidStageManager)
             PreferenceRule()
             PreferenceRow("台前调度位置") {
-                Picker("台前调度位置", selection: $manager.stageManagerSide) {
-                    ForEach([StageManagerSide.auto, .left, .right], id: \.self) { side in
-                        Text(side.settingsTitle).tag(side)
-                    }
-                }
-                .pickerStyle(.menu)
-                .labelsHidden()
-                .controlSize(.small)
-                .tint(avoiding ? HandworkStyle.inkAccent : HandworkStyle.textPrimary)
-                .frame(maxWidth: 210, alignment: .trailing)
-                .accessibilityLabel("台前调度位置")
+                HandworkSegmentedPicker(
+                    options: [StageManagerSide.auto, .left, .right].map { .init(value: $0, title: $0.settingsTitle) },
+                    selection: $manager.stageManagerSide,
+                    title: "台前调度位置"
+                )
+                .frame(width: 168)
             }
             .foregroundStyle(avoiding ? HandworkStyle.textPrimary : HandworkStyle.textTertiary)
-            .opacity(avoiding ? 1 : 0.6)
+            .opacity(avoiding ? 1 : 0.72)
             .disabled(!avoiding)
             PreferenceRule()
             PreferenceRow("避让宽度") {
@@ -177,12 +150,6 @@ struct WindowOptions: View {
             .foregroundStyle(avoiding ? HandworkStyle.textPrimary : HandworkStyle.textTertiary)
             .opacity(avoiding ? 1 : 0.6)
             .disabled(!avoiding)
-            Text(Self.stageManagerNote)
-                .font(HandworkStyle.caption)
-                .foregroundStyle(HandworkStyle.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 16)
-                .padding(.bottom, 12)
         }
     }
 
@@ -346,7 +313,7 @@ private struct WindowLayoutTile: View {
         let active = (hovered || focused) && issue == nil
         let title = WorkspaceCommand.tool(.window(command)).title
         let recommendedHint = (!compact && chord == nil)
-            ? ShortcutPreflight.recommendedChord(for: .window(command)).map { "推荐 \($0.display)" }
+            ? ToolAction.window(command).recommendedChord.map { "推荐 \($0.display)" }
             : nil
         let shortcutHelp = recommendedHint.map { "设置「\(title)」的快捷键（\($0)）" } ?? "设置「\(title)」的快捷键"
         let emptyValue = recommendedHint.map { "未设置快捷键（\($0)）" } ?? "未设置快捷键"
