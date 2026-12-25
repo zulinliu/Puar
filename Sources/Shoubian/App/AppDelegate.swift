@@ -801,6 +801,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         windows.resetFullScreenPreferences()
         mouseScroll.reset()
         clip.resetInteractionPreferences()
+        prefs.removeObject(forKey: CapturePreferences.defaultBoxKey)
         prefs.removeObject(forKey:"capture.translation.target"); prefs.removeObject(forKey:"menu.collapsed")
         settingMessage = keysReset ? "已恢复默认偏好。" : "有默认组合键已被占用，快捷键保留原设置。"
     }
