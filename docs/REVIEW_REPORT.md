@@ -162,3 +162,104 @@
 1. OOXML 关系图校验应将根关系文件与包内部件的关系源分开建模，并把 `.rels` 部件从业务闭合集合中排除，避免把解析器建模错误误判为模板缺陷。
 2. Office 模板验收应同时保留生成器字节确定性、独立 ZIP/XML 解析、Swift 固定摘要和签名包 Office/WPS 双端证据；前三项不能替代最后的人类应用兼容性验收。
 3. 发布资源复制建议使用固定文件清单和摘要门禁，目录级复制在当前候选可用，但长期不如白名单防呆。
+
+---
+
+# 截图与贴图独立增量盲审报告
+
+## 评审元信息
+
+| 项目 | 结果 |
+| --- | --- |
+| 模块 | 第 3 模块 · 截图与贴图 |
+| 评审类型 | 独立增量盲审 |
+| 档位 / 风险档 | T3 重 · A 档（公网 / 开源发布） |
+| 对比基线 | `8e327f0`（模块 2 盲审合入头） |
+| 送审提交 | `feat/three-modules-enhancement` @ `d1a2edb` |
+| 实际评审分支 | `zulinliu/qa-capture` |
+| 评审人 | `codex`〔测试经理〕 |
+| 评审日期 | 2026-12-25 |
+| 裁决 | **REVISE** |
+
+本报告以完整检出代码树、冻结契约、`8e327f0..d1a2edb` 差异和实际命令输出为依据，不引用开发者自评或聊天记录。提交身份只记录核验结论，不复述完整邮箱；报告不写入密钥、令牌、真实用户目录、内网标识或私有模型配置。
+
+## 机器校验
+
+| 核验项 | 退出码 | 实测结果 |
+| --- | ---: | --- |
+| `git diff --stat 8e327f0..d1a2edb` | 0 | 16 个文件，773 行新增、28 行删除；变更限于截图偏好、区域选择器、贴图焦点/Esc、贴图编辑器 Esc、双入口设置页和对应测试。无窗口逻辑、Finder、`README.md` 或既有 `script/` 变更。 |
+| `git log --format='%h %ae %ce %s' 8e327f0..d1a2edb` | 0 | 2 个提交的作者与提交者一致，均使用 GitHub 数字编号型对外匿名 `noreply` 身份；提交消息无敏感命中。 |
+| `./scripts/validate.sh` | 0 | 工作树初筛通过：文本 2601、二进制仅计数 113、OOXML 3、已有指纹文件 27；123 个 Swift 文件注释检查通过；两次构建通过；默认定向测试 19 项、0 跳过、0 失败。 |
+| `./scripts/validate.sh --scan` | 0 | 工作树初筛通过，计数与默认校验一致；扫描器明确提示发布产物净室复核另行执行。 |
+| `swift test --filter`（8 个指定测试类） | 0 | 执行 43 项、通过 38 项、按环境门禁跳过 5 项、0 失败。首次把逗号分隔类名传给单个过滤器时 SwiftPM 无匹配；改为逐类传入后得到上述有效结果。 |
+| `script/verify_capture_app.sh` 只读与安全编译检查 | 1 | `bash -n` 退出 0，脚本声明的输入文件均存在；按脚本第 22–23 行展开同一源清单执行 `-typecheck` 退出 1，首个错误是 `SafeDrawingFont` 不在作用域。未运行需要 GUI 的后半段。 |
+| `git status --short` | 0 | 报告提交前无业务源码改动。 |
+
+### 指定测试结果
+
+| 测试类 | 执行 | 通过 | 跳过 | 失败 | 结论 |
+| --- | ---: | ---: | ---: | ---: | --- |
+| `CapturePreferencesTests` | 4 | 4 | 0 | 0 | 通过。 |
+| `CaptureDefaultBoxTests` | 6 | 6 | 0 | 0 | 通过。 |
+| `CaptureRoundTwoTests` | 9 | 7 | 2 | 0 | 通过；两个独占桌面窗口用例按显式前提跳过。 |
+| `PinWindowTests` | 9 | 8 | 1 | 0 | 通过；边缘恢复的跨窗口鼠标用例按显式前提跳过。 |
+| `RegionToolbarTests` | 4 | 4 | 0 | 0 | 通过。 |
+| `WorkspaceNavigationTests` | 5 | 5 | 0 | 0 | 通过。 |
+| `ShellHostTests` | 5 | 4 | 1 | 0 | 通过；本机可见菜单用例要求显式实机开关。 |
+| `DesignShowcaseSnapshotTests` | 1 | 0 | 1 | 0 | 通过；未提供设计审计输出目录时跳过截图。 |
+| 汇总 | 43 | 38 | 5 | 0 | 无失败。 |
+
+5 个跳过项分别为两个独占桌面测试窗口用例、边缘贴图恢复用例、本机可见菜单实机开关用例和设计审计输出目录缺失用例。跳过原因与代码中的显式环境门禁一致，不属于静默失败；对应实机、多屏和视觉验收仍列入终审门禁。
+
+### 独立宿主依赖判定
+
+| 项目 | 实测依据 | 结论 |
+| --- | --- | --- |
+| 脚本语法与输入存在性 | `bash -n script/verify_capture_app.sh` 退出 0；逐项检查脚本展开的 App、AI、Capture 和 fixture 输入均存在。 | 语法与文件引用不缺失。 |
+| 安全编译检查 | 使用与脚本完全相同的源清单执行 `xcrun swiftc ... -typecheck`，未生成产物；退出 1，`MenuBarIcon.swift` 中 `SafeDrawingFont` 不在作用域。定义存在于 `Sources/Shoubian/App/SafeDrawingFont.swift`，但脚本源清单未包含该文件。 | 独立宿主编译依赖不完整。 |
+| 基线归属 | `script/verify_capture_app.sh` 在 `8e327f0..d1a2edb` 中无差异；基线脚本同样未包含 `SafeDrawingFont.swift`。 | 既有缺口，非本候选新增回归。 |
+| 后续依赖诊断 | 只在临时命令中补入 `SafeDrawingFont.swift` 后继续 typecheck，又暴露 Capture 依赖的 `MemoryRelief` 不在作用域；该符号定义于共享 `AppLog.swift`。继续诊断还发现 Clipboard 滚动辅助依赖也未列入脚本清单。这说明缺口不止一处，但本次不修改脚本或业务源码。 | 阻断截图宿主 GUI 门禁。 |
+
+## 契约核验
+
+| 契约点 | 实测结论 | 客观依据 |
+| --- | --- | --- |
+| 偏好键与严格 Bool 读取 | 通过 | `CapturePreferences.defaultBoxKey == "capture.defaultBox"`；读取注入的 `UserDefaults`，只接受 Core Foundation Boolean 类型，缺失、字符串、数组、字典、整数和浮点均回退 `true`；显式 `true/false` 正常生效。 |
+| 恢复默认 | 通过 | `AppDelegate.reset()` 精确移除 `capture.defaultBox`；既有窗口重置、快捷键恢复和其他偏好移除路径保持不变。 |
+| 独立设置页 | 通过 | `PreferencePage.capture` 原值为「截图」，加入 `.features`，图标为 `viewfinder`，关键词为「截图 矩形 标注」；内容分支渲染共用设置行。 |
+| 双入口同源 | 通过 | `WorkspaceCapture` 在区域截图卡与屏幕贴图列表之间插入同一 `CaptureDefaultBoxRow`；两个入口都通过 `@AppStorage(CapturePreferences.defaultBoxKey)` 绑定，初值 `true`，无第二份持久化缓存。窗口区和 Finder 区差异未受影响。 |
+| 命令面板自动枚举 | 通过 | `WorkspaceCommand.settingsPages` 继续由 `PreferencePage.allCases` 映射，新增页自动收录；搜索测试覆盖「截图」「矩形」「标注」。 |
+| 读取时机与选区标志 | 通过 | `RegionSelector` 注入 `defaults: UserDefaults = .standard`；只有非 `direct` 的有效选区在首次 `mouseUp` 后、`showToolbar()` 前读取；`appliedDefaultTool` 按选区维护，`resetSelection()` 清零。无效选区不置位，直接模式不读取。 |
+| 默认激活状态 | 通过 | 首次开启 `.box` 时新建画布为零笔画、零撤销、无待放弃标记；空画布导出保留原像素；缺快照时保持无画布工具栏，后续手动点击矩形仍可重试。 |
+| 共用激活路径 | 通过 | `activateTool(_:) -> Bool` 统一创建/复用画布、设置快照、frame、层次、编辑回调、finishText、工具和 first responder；手动工具按钮共用该路径，`showToolbar()` 只排版并刷新高亮。 |
+| 保留选区与工具行为 | 通过 | 拖动重裁、方向键微调、断屏重排、手动工具切换和 `marksChanged()` 均不清空工具或撤销状态；重新框选后才按最新偏好初始化。缩放手柄命中和 `recrop` 保留。 |
+| 关闭资源与画布状态 | 通过 | `resetSelection()` 移除画布并置空；`releaseCaptureCallbacks()` 也置空画布并释放回调。关闭后再次框选不保留旧工具状态。 |
+| 新贴图焦点 | 通过 | `PinCollection.add` 在注册回调、追加并 `reveal()` 后，仅对新贴图调用 `makeKey()` 和 `makeFirstResponder(surface)`；普通 `reveal()` 只前置窗口，实测不改变当前 key window。 |
+| 贴图 Esc 路由 | 通过 | `PinPanel.handlePlainEscape` 统一判定裸 Esc、事件窗口归属、`isKeyWindow`、`NSApp.keyWindow === window`、可见、无 sheet 和无菜单跟踪；非重复键只调用一次 `requestClose()`，重复键消费但不关闭。`PinSurface.keyDown` 复用同一仲裁。 |
+| 贴图关闭保护与菜单 | 通过 | `.nonactivatingPanel`、多空间行为、写入/sheet 保护、草稿流程和 `windowWillClose` 清理保留；菜单关闭项保留 `⌘W` 并提示 Esc，`⇧⌘W` 经 `confirmCloseAll(from:)`，无 Esc 与菜单双响应。 |
+| 编辑器按钮与事件入口 | 通过 | 取消按钮未绑定 Esc；`PinEditorPanel.performKeyEquivalent`、`keyDown` 和 `cancelOperation` 共用 `onEscape` 仲裁，忽略重复键，一次按键只前进一步。 |
+| 编辑器五级优先级 | 通过 | 顺序为 sheet → 有 marked text 的文本系统 → 文字编辑完成回画布 → 自动打码取消 → 无修改直接关闭/有修改弹出放弃确认。确认选择继续编辑时窗口与原贴图保留，选择放弃才关闭。 |
+| A 档红线 | 通过 | 默认与独立扫描无新增密钥、令牌、邮箱、用户目录、内网标识或私有模型配置命中；提交身份为匿名 noreply；报告未引入敏感信息。 |
+
+## 跨文件核验
+
+1. `CapturePreferences`、`CaptureSettings`、`RegionSelector`、`WorkspaceCapture`、`SettingsView`、`AppDelegate.reset()` 与测试调用点已对照完整检出树核验；偏好没有孤立读取或第二份缓存。
+2. `PreferencePage.capture` 通过 `allCases` 自动进入命令面板；`WorkspaceCapture` 只调整截图页内部布局，不触碰窗口或 Finder 页面。
+3. `PinCollection.add`、`PinPanel`、`PinSurface`、`PinnedImage` 菜单与关闭保护在同一 key-window 目标上闭环；没有按数组末项或鼠标屏幕选目标。
+4. `PinEditorPanel` 和 `PinEditor.handleEscape()` 的三个入口指向同一状态机；`PinEditor` 初始化不读取 `capture.defaultBox`，其画布继续默认矩形。
+
+## 裁决与发现
+
+**REVISE。** 模块业务契约和自动化回归未发现阻断缺陷；但独立截图宿主脚本无法完成编译，因此按 A 档门禁不能宣称截图 GUI 验收依赖完整。该缺口在基线已存在，仍需开发者修复并重跑宿主编译与 GUI 验收后复审。
+
+| 级别 | 明细 |
+| --- | --- |
+| `P0-1` | `script/verify_capture_app.sh` 的独立宿主编译清单不完整：缺少 `SafeDrawingFont.swift` 时安全 typecheck 退出 1；继续诊断还暴露 `MemoryRelief` 等共享依赖未列入清单。该脚本无差异且基线已缺失，因此属既有缺口，但会阻断截图 GUI 门禁，必须在合入/发版前修复。 |
+| `P1-1` | 5 项环境门禁用例跳过：独占桌面窗口、多屏边缘恢复、本机可见菜单和设计审计截图。合入/发版前必须按契约补跑对应实机、多屏和视觉证据。 |
+| `P1-2` | `verify_capture_app.sh` 后半段包含签名、AX、保存面板和批量关闭验收；因编译前置失败本轮未执行。修复依赖后必须从编译开始完整运行并保留输出。 |
+
+## 教训建议
+
+1. 独立宿主编译脚本应从共享符号定义生成或显式声明最小依赖白名单；每次 Capture 或共享 UI 依赖变更后至少执行一次 `-typecheck`，避免 SwiftPM 全量构建掩盖宿主清单缺口。
+2. 既有脚本失败也要按门禁分级记录；不能因候选差异未触碰脚本就把最终 GUI 门禁降级为可选。
+3. 环境跳过项应在本模块评审报告中逐项列出用途和补验条件，便于终审把逻辑通过、实机证据和视觉验收分开闭环。
