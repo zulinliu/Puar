@@ -1,6 +1,6 @@
 # 三模块技术契约
 
-适用 `main` @ `2a95274`，Swift 工具链 6.0+、语言模式 v5、macOS 15+。`Package.swift` 定义 `Shoubian`（产物 `Puar`）、`PuarFinder`、共享 `FinderMenuKit` 和 `ShoubianTests`。下文以「新增」标记拟议符号。相对路径以仓库根为准，App、Windows、Finder、Capture 下的 Swift 文件均位于 `Sources/Shoubian/`。
+设计基线为 `main` @ `2a95274`。老板已拍板，三模块进入开发阶段，当前集成分支为 `feat/three-modules-enhancement`。使用 Swift 工具链 6.0+、语言模式 v5、macOS 15+。`Package.swift` 定义 `Shoubian`（产物 `Puar`）、`PuarFinder`、共享 `FinderMenuKit` 和 `ShoubianTests`。下文以「新增」标记待实现符号。相对路径以仓库根为准，App、Windows、Finder、Capture 下的 Swift 文件均位于 `Sources/Shoubian/`。
 
 ## 1. 窗口动作
 
@@ -14,26 +14,38 @@
 | 新增属性 | 键 | 读取与写入 |
 | --- | --- | --- |
 | `avoidStageManager: Bool` | `windows.fullScreen.avoidStageManager` | 缺失或类型错误取 `false`，关闭时位置与宽度同时置灰并保留值 |
-| `stageManagerSide: StageManagerSide` | `windows.fullScreen.stageManagerSide` | 字符串 `left` / `right`，分别显示「左侧」「右侧」。旧配置缺失、类型错误或未知值均取 `.left` |
+| `stageManagerSide: StageManagerSide` | `windows.fullScreen.stageManagerSide` | 字符串 `"auto"` / `"left"` / `"right"`，分别显示「自动（按程序坞推断）」「左侧」「右侧」。默认 `.auto`，旧配置缺失、null、错型或未知值均回退 `.auto` |
 | `stageManagerWidth: Int` | `windows.fullScreen.stageManagerWidth` | 非布尔整数，缺失或非法取 110，读写均限 80…360 pt，步长 1 |
 | `ToolAction.window(.windowFullScreen)` 的快捷键 | `key.window.windowFullScreen` | 沿用 `KeyChord` JSON 的 `Data`；缺键走 `initial == nil`，清除写空 Data，恢复默认移除键 |
 
-### 可用区与手选位置
+### 台前调度位置与可用区
 
-`WindowOptions` 在「避开台前调度区域」旁提供「台前调度位置」选择器和「避让宽度」。选择器绑定 `WindowManager.stageManagerSide`，统一写枚举 `rawValue`。`UserDefaults` 按字符串读取。若偏好经 Codable 快照传递，`stageManagerSide` 同样编码为字符串，父对象在 `init(from:)` 对此字段单独容错，缺键、null、错型或未知 rawValue 均回退 `.left`，其余字段独立解码。恢复默认同时重置为关闭、左侧、110 pt。
+设置与工作台共用 `WindowOptions`。「避开台前调度区域」关闭时，「台前调度位置」选择器与「避让宽度」输入框同时置灰并保留原值。两处均显示说明「macOS 15+ 未提供台前调度左右侧公开偏好；自动模式按程序坞方向推断（左→右、右/底/未知→左），若实际位于另一侧可手动改为左侧或右侧」。
 
-macOS 15+ 的 `com.apple.WindowManager` 已核验项 `GloballyEnabled` 和 `AutoHide` 仅涉及启用与可见性，缺少可靠的条带侧别。位置来源限定为用户选择。此项简报语义变更待老板在设计定稿门禁最终确认。
+选择器绑定 `WindowManager.stageManagerSide`。`UserDefaults` 按字符串读取，仅写入所选枚举的 `rawValue`。若偏好经 Codable 快照传递，同样编码为字符串，父对象在 `init(from:)` 对此字段按上表单独容错，其余字段独立解码。恢复默认同时重置为关闭、`.auto`、110 pt。
 
-新增下列内部契约，参数与返回均在 AX 全局逻辑点坐标系。`WindowCoordinates.displays` 已将 `NSScreen.visibleFrame` 相对主屏顶部翻转，`visibleAreas` 已排序。禁止二次翻转、重复扣菜单栏或按背板倍率放大宽度。
+`com.apple.WindowManager` 的 `GloballyEnabled` 和 `AutoHide` 仅涉及启用与可见性。仅在开启避让且选择 `.auto` 时，每次执行「窗口全屏」读取程序坞偏好域 `com.apple.dock` 的 `orientation` 作为推断输入。缺失、不可读或错型传 `nil`。手选模式直接采用所选侧。推断结果只用于当次布局，持久化选择仍为 `"auto"`。
 
 ```swift
-enum StageManagerSide: String, Codable { case left, right }
+enum StageManagerSide: String, Codable { case auto, left, right }
+enum ResolvedStageManagerSide { case left, right }
 // WindowManager 新增静态方法
-static func fullScreenFrame(in area: CGRect, avoiding: Bool, width: Int, side: StageManagerSide) -> CGRect?
+static func resolveStageManagerSide(_ side: StageManagerSide, dockOrientation: String?) -> ResolvedStageManagerSide
+static func fullScreenFrame(in area: CGRect, avoiding: Bool, width: Int, side: ResolvedStageManagerSide) -> CGRect?
 ```
 
+单测逐格覆盖侧别解析，并将解析结果传入 `fullScreenFrame` 核对留白侧、原点和宽度。程序坞方向由测试注入。
+
+| 所选位置 | `"left"` | `"right"` | `"bottom"` | 缺失 `nil` | 未知字符串 |
+| --- | --- | --- | --- | --- | --- |
+| `.auto` | 右侧 | 左侧 | 左侧 | 左侧 | 左侧 |
+| `.left` | 左侧 | 左侧 | 左侧 | 左侧 | 左侧 |
+| `.right` | 右侧 | 右侧 | 右侧 | 右侧 | 右侧 |
+
+矩形使用 AX 全局逻辑点坐标系。`WindowCoordinates.displays` 已将 `NSScreen.visibleFrame` 相对主屏顶部翻转，`visibleAreas` 已排序。禁止二次翻转、重复扣菜单栏或按背板倍率放大宽度。
+
 1. `perform(_:on:)` 继续处理模块、前台应用、忽略列表、AX 授权和焦点。`execute(_:on:screens:)` 先经原 `destination` 过滤 `isWindowArea`，调用 `screenIndex(for:in:)` 取与窗口交集最大者，同面积选距窗口中心最近者，仍并列取排在前者。负坐标正常，热拔插后按最新屏幕重算。无有效屏或窗口返回 `.noWindow`。
-2. 仅 `.windowFullScreen` 调用 `fullScreenFrame(in: area, avoiding: avoidStageManager, width: stageManagerWidth, side: stageManagerSide)`。各屏使用同一手选侧别。移动程序坞或切换台前调度可见性后，按最新可用区和原选择计算。
+2. 仅 `.windowFullScreen` 按当前选择与方向输入调用 `resolveStageManagerSide(_:dockOrientation:)`，无需读取方向时传 `nil`。将结果 `resolvedSide` 传给 `fullScreenFrame(in: area, avoiding: avoidStageManager, width: stageManagerWidth, side: resolvedSide)`。多屏共用同一位置偏好，每次执行按最新可用区计算。
 3. `fullScreenFrame` 对非有限、空或负尺寸返回 nil。关闭时返回 `area`。开启时 `d = min(CGFloat(min(360, max(80, width))), max(0, area.width - 1))`。左侧 `x = area.minX + d`，右侧 `x = area.minX`，宽 `area.width - d`，y 与高度沿用。小于等于 1 pt 时原样返回。例：`(-1440,24,1440,876)` 扣 110 后左侧 x 为 −1330、右侧为 −1440，宽均为 1330。
 4. 继续走 `ManagedWindow.constrained(_:within:)` 和 `WindowManager.apply`；本地最小尺寸迫使占用留白时优先确保窗口可见，尺寸无法满足时沿用 `.notResizable`。历史仍按首次实际变化保存，部分 AX 写入也保留还原点。原 18 项与拖动预览不进入新计算。
 
@@ -138,9 +150,9 @@ static func fullScreenFrame(in area: CGRect, avoiding: Bool, width: Int, side: S
 
 ## 4. 工作区、所有权与合并队列
 
-采用一个短期集成分支。由〔CEO〕控制队列和审批，以下均为计划。工作区昵称与本地分支可相差工具自动添加的命名前缀，变基前核对实际 ref。
+采用一个短期集成分支，由〔CEO〕控制队列和审批。工作区昵称与本地分支可相差工具自动添加的命名前缀，变基前核对实际 ref。
 
-1. `design-three-modules` 提供设计、契约和校验入口。全新 `qa-design-three-modules-<轮次>` 前置评审后，设计分支变基最新 `main`，按第 5 节门禁校验，串行合入 `main`。从该提交创建 `feat/three-modules-enhancement`，三个模块的实现 PR 均指向此分支。设计与契约入主干前不开双端并行。
+1. 设计骨架已通过第 2 轮前置评审。`feat/three-modules-enhancement` @ `d4b6d00` 已包含骨架、校验入口和评审报告。`design-stage-manager-tristate` 基于该提交更新拍板后的契约，三个模块的实现 PR 均指向该集成分支。设计与契约入主干前不开双端并行。
 2. 每次只接收一个 PR。子分支变基最新集成头，校验后快进合入，再处理下一个。先处理窗口的编译依赖，再集成 Finder 与截图。只对文件完全独立且上游契约已可编译的内容并行。复杂后端先经〔CTO〕核方案、〔CEO〕准开工。每个子工作区独立使用本地 `.build` 和 `dist`，复用 Xcode、Swift 6、Python 3.9+，无额外私有环境配置。
 3. 同步 `ctop007:main` 时先暂停队列，核对上游差异，经独立同步分支按同一变基、校验、审批顺序更新个人 `main`。由队列负责人协调集成分支基于新 `main` 一次变基并重验，活动分支依次重放各自增量。冲突退回后提交方处理，契约变更经〔CEO〕批准、〔CTO〕更新合入后双端同步。避免各模块各自合并上游或覆盖共享历史。
 4. 冻结集成头，全新 `qa-three-modules-<轮次>` 在完整树盲审，测试与报告排队合入。终审经老板确认，集成分支变基最新 `main`，复跑默认、扫描、全量和受影响实机项，再由〔CEO〕串行合入。基线变化须复核受影响路径。合入及删除子工作区前关闭各自启动的进程。
@@ -157,7 +169,7 @@ static func fullScreenFrame(in area: CGRect, avoiding: Bool, width: Int, side: S
 
 ## 5. 校验入口与现有脚本清单
 
-### 设计阶段与三模块合入门禁（待老板定稿确认）
+### 三模块合入门禁（老板已批准）
 
 `./scripts/validate.sh`（定向测试、注释检查、构建）与 `./scripts/validate.sh --scan` 均须退出 0。`./scripts/validate.sh --full` 原样执行无过滤 `swift test` 并透传退出码。按以下基线要求零新增失败，三模块新增与关联测试 100% 通过。关联用例跳过或缺少可比结果须补验。
 
