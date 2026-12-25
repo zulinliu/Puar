@@ -18,12 +18,70 @@ final class WindowLayoutGridTests: XCTestCase {
         XCTAssertTrue(grid.allSatisfy { multi.issue(for: $0) == nil })
         XCTAssertNil(WindowLayoutGrid.neighbor(of: .left, horizontal: -1, vertical: 0, mode: single))
         XCTAssertEqual(WindowLayoutGrid.neighbor(of: .left, horizontal: 1, vertical: 0, mode: single), .right)
+        XCTAssertEqual(WindowLayoutGrid.groups.last?.0, "调整")
+        XCTAssertEqual(WindowLayoutGrid.groups.last?.1, [.maximize, .windowFullScreen, .center, .restore])
         XCTAssertEqual(WindowLayoutGrid.neighbor(of: .leftThird, horizontal: 0, vertical: 1, mode: single), .maximize)
+        XCTAssertEqual(WindowLayoutGrid.neighbor(of: .leftTwoThirds, horizontal: 0, vertical: 1, mode: single), .windowFullScreen)
+        XCTAssertEqual(WindowLayoutGrid.neighbor(of: .maximize, horizontal: 1, vertical: 0, mode: single), .windowFullScreen)
+        XCTAssertEqual(WindowLayoutGrid.neighbor(of: .windowFullScreen, horizontal: -1, vertical: 0, mode: single), .maximize)
+        XCTAssertEqual(WindowLayoutGrid.neighbor(of: .windowFullScreen, horizontal: 1, vertical: 0, mode: single), .center)
         XCTAssertEqual(WindowLayoutGrid.neighbor(of: .rightThird, horizontal: 0, vertical: 1, mode: single), .center)
         XCTAssertEqual(WindowLayoutGrid.neighbor(of: .rightThird, horizontal: 0, vertical: 1, mode: multi), .nextDisplay)
         XCTAssertNil(WindowLayoutGrid.neighbor(of: .center, horizontal: 1, vertical: 0, mode: single))
         XCTAssertEqual(WindowLayoutGrid.neighbor(of: .center, horizontal: 1, vertical: 0, mode: multi), .restore)
         XCTAssertNil(WindowLayoutGrid.neighbor(of: .restore, horizontal: 0, vertical: 1, mode: multi))
+    }
+
+    func testStageManagerLabelsWidthDraftAndShortcutPreflight() {
+        XCTAssertEqual(StageManagerSide.auto.settingsTitle, "自动（按程序坞推断）")
+        XCTAssertEqual(StageManagerSide.left.settingsTitle, "左侧")
+        XCTAssertEqual(StageManagerSide.right.settingsTitle, "右侧")
+
+        XCTAssertEqual(StageManagerWidthInput.parse("110"), 110)
+        XCTAssertEqual(StageManagerWidthInput.parse(" 240 "), 240)
+        XCTAssertEqual(StageManagerWidthInput.parse("１２５"), 125)
+        XCTAssertEqual(StageManagerWidthInput.parse("10"), 80)
+        XCTAssertEqual(StageManagerWidthInput.parse("-50"), 80)
+        XCTAssertEqual(StageManagerWidthInput.parse("500"), 360)
+        XCTAssertNil(StageManagerWidthInput.parse(""))
+        XCTAssertNil(StageManagerWidthInput.parse("   "))
+        XCTAssertNil(StageManagerWidthInput.parse("110.5"))
+        XCTAssertNil(StageManagerWidthInput.parse("abc"))
+        XCTAssertNil(StageManagerWidthInput.parse("99999999999999999999999999"))
+        XCTAssertEqual(StageManagerWidthInput.commit("abc", current: 140), 140)
+        XCTAssertEqual(StageManagerWidthInput.commit("", current: 140), 140)
+        XCTAssertEqual(StageManagerWidthInput.commit("79", current: 140), 80)
+        XCTAssertEqual(StageManagerWidthInput.commit("361", current: 140), 360)
+
+        let recommended = WindowCommand.windowFullScreen.chord
+        XCTAssertEqual(recommended.display, "⌃⌥空格")
+        XCTAssertEqual(ShortcutPreflight.recommendedChord(for: .window(.windowFullScreen)), recommended)
+        XCTAssertNil(ShortcutPreflight.recommendedChord(for: .window(.maximize)))
+        XCTAssertNil(ShortcutPreflight.conflictMessage(
+            for: .window(.windowFullScreen),
+            chords: [.window(.windowFullScreen): recommended],
+            systemBindings: [KeyChord(code: 49, modifiers: 256, label: "")]
+        ))
+        XCTAssertEqual(
+            ShortcutPreflight.conflictMessage(
+                for: .window(.windowFullScreen),
+                chords: [:],
+                systemBindings: [KeyChord(code: 49, modifiers: 6144, label: "")]
+            ),
+            "此组合键已用于系统快捷键。请检查键盘快捷键中的输入法或聚焦，或换一个组合键"
+        )
+        XCTAssertEqual(
+            ShortcutPreflight.conflictMessage(
+                for: .window(.windowFullScreen),
+                chords: [.window(.center): recommended],
+                systemBindings: [KeyChord(code: 49, modifiers: 6144, label: "")]
+            ),
+            ShortcutPreflight.appConflictMessage
+        )
+
+        for query in ["窗口全屏", "台前调度", "避让", "⌃⌥空格"] {
+            XCTAssertTrue(PreferencePage.matching(query).contains(.windows), query)
+        }
     }
 
     func testCompactMenuAndWorkspaceFitWithAllShortcutsAndErrors() async throws {

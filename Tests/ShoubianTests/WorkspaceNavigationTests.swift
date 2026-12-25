@@ -106,6 +106,8 @@ final class WorkspaceNavigationTests: XCTestCase {
         XCTAssertEqual(search.ranked(layouts) { $0.rank(in: search) }, [.tool(.window(.topLeft))])
         XCTAssertEqual(Set(layouts.map(\.title)).count, layouts.count)
         XCTAssertEqual(WorkspaceCommand.settingsPages.count, PreferencePage.allCases.count)
+        XCTAssertTrue(CommandSearch("窗口全屏").ranked(layouts) { $0.rank(in: CommandSearch("窗口全屏")) }.first == .tool(.window(.windowFullScreen)))
+        XCTAssertTrue(CommandSearch("⌃⌥空格").ranked(layouts) { $0.rank(in: CommandSearch("⌃⌥空格")) }.contains(.tool(.window(.windowFullScreen))))
     }
 
     func testPermissionGuideOnlyVisitsOutstandingPermissionsAndMatchesMicrophoneState() {

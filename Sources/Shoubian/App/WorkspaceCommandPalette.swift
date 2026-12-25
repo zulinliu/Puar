@@ -66,13 +66,14 @@ enum WorkspaceCommand: Hashable, Identifiable {
         case .settings: "偏好设置 preferences settings"
         case .page(.home): "首页 主界面 home"
         case .page(.proxy), .tool(.proxy): "proxy 网络代理 tun 虚拟网卡 系统代理 mihomo"
-        case .page(.windows): "窗口布局 窗口分屏 window"
+        case .page(.windows): "窗口布局 窗口分屏 窗口全屏 台前调度 window"
         case .page(.translation): "文字翻译 translate translation"
         case .page(.organizer): "待办笔记 效率整理"
         case .tool(.notes): WorkspaceDestination.notes.keywords
         case .tool(.todo): WorkspaceDestination.todos.keywords
         case .tool(.menu): "菜单栏 快捷面板 工具箱 搜索命令"
-        case .tool(.window): "窗口管理 窗口布局 " + title + " 窗口" + title
+        case .tool(.window(let layout)):
+            "窗口管理 窗口布局 " + title + " 窗口" + title + (layout == .windowFullScreen ? " 全屏 台前调度 避让 ⌃⌥空格 ⌃⌥Space" : "")
         case .tool(.capture): title + " 截屏 屏幕快照 框选 screenshot"
         case .tool(.regionOCR): title + " OCR 识别文字 文字识别 提取文字"
         case .tool(.regionTranslation): title + " 屏幕翻译 划区翻译"

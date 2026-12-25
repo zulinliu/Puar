@@ -30,7 +30,7 @@ enum PreferencePage: String, CaseIterable {
         case .shortcuts: "快捷键设置 热键 快捷方式 按键组合 键盘 冲突 shortcut hotkey"
         case .modules: "启用模块 关闭模块 禁用工具"
         case .permissions: "系统授权 隐私 屏幕录制 麦克风 辅助功能 权限引导"
-        case .windows: "窗口分屏 贴靠 拖动对齐 还原 忽略应用 窗口快捷键"
+        case .windows: "窗口分屏 贴靠 拖动对齐 还原 忽略应用 窗口快捷键 窗口全屏 台前调度 避让 避开 左侧 右侧 避让宽度 ⌃⌥空格 ⌃⌥Space"
         case .clipboard: "剪切板 历史保留时间 排除应用 粘贴 面板位置 快捷剪贴板"
         case .ai: "模型 服务商 接口 API Key 密钥 OpenAI Anthropic Claude Gemini DeepSeek 本地模型"
         case .routing: "网络代理 健康检查 故障切换 节点组 延迟 探测间隔"
@@ -68,6 +68,7 @@ struct SettingsView: View {
     @State private var shortcutQuery = ""
     @State private var preferenceQuery = ""
     @State private var priorShortcutError: String?
+    @State private var recommendedConflicts: [ToolAction: String] = [:]
     @State private var diagnosticCopySucceeded: Bool?
 
     private var page: PreferencePage { PreferencePage(rawValue: app.settingsPage) ?? .general }
@@ -155,6 +156,7 @@ struct SettingsView: View {
             diagnosticCopySucceeded = nil
             if page != .shortcuts { shortcutQuery = "" }
             stopRecording()
+            refreshRecommendedConflicts()
         }
         .onChange(of: app.requestedShortcut, initial: true) {
             guard let action = app.requestedShortcut else { return }
@@ -162,10 +164,21 @@ struct SettingsView: View {
             preferenceQuery = ""
             shortcutQuery = WorkspaceCommand.tool(action).title
             app.requestedShortcut = nil
+            refreshRecommendedConflicts()
         }
-        .onAppear { login.refresh() }
+        .onChange(of: recordingKey) {
+            if recordingKey != nil { refreshRecommendedConflicts() }
+        }
+        .onChange(of: keys.chords) {
+            refreshRecommendedConflicts()
+        }
+        .onAppear {
+            login.refresh()
+            refreshRecommendedConflicts()
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             login.refresh()
+            refreshRecommendedConflicts()
         }
         .onDisappear(perform: stopRecording)
     }
@@ -436,8 +449,22 @@ struct SettingsView: View {
         }
     }
 
+    private func refreshRecommendedConflicts() {
+        let systemBindings = Shortcuts.systemBindings()
+        var next: [ToolAction: String] = [:]
+        for action in ToolAction.allCases where ShortcutPreflight.recommendedChord(for: action) != nil {
+            if let message = ShortcutPreflight.conflictMessage(for: action, chords: keys.chords,
+                                                               systemBindings: systemBindings) {
+                next[action] = message
+            }
+        }
+        recommendedConflicts = next
+    }
+
     private func shortcutRow(_ action: ToolAction) -> some View {
         let chord = keys.chords[action]
+        let recommended = ShortcutPreflight.recommendedChord(for: action)
+        let showsRecommended = recommended != nil && (chord == nil || recordingKey == action)
         return VStack(alignment: .trailing, spacing: 0) {
             PreferenceRow(page == .shortcuts ? WorkspaceCommand.tool(action).title : action.title, icon: action.settingsSymbol) {
                 HStack(spacing: 6) {
@@ -487,7 +514,7 @@ struct SettingsView: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(action.title + "，" + (chord?.display ?? "设置组合键"))
+                        .accessibilityLabel(action.title + "，" + (chord?.display ?? recommended.map { "设置组合键，推荐 \($0.display)" } ?? "设置组合键"))
                     }
                     Button {
                         stopRecording()
@@ -504,10 +531,31 @@ struct SettingsView: View {
             }
             if let error = keys.errors[action] {
                 Text(error).font(HandworkStyle.caption).foregroundStyle(HandworkStyle.dangerInk)
-                    .padding(.trailing, 16).padding(.bottom, 9)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(.horizontal, 16).padding(.bottom, showsRecommended ? 4 : 9)
             } else if !app.enabled(action), chord != nil {
                 Text("模块已关闭，启用后快捷键生效").font(HandworkStyle.caption).foregroundStyle(HandworkStyle.textSecondary)
-                    .padding(.trailing, 16).padding(.bottom, 9)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(.horizontal, 16).padding(.bottom, showsRecommended ? 4 : 9)
+            }
+            if showsRecommended, let recommended {
+                VStack(alignment: .trailing, spacing: 3) {
+                    HStack(spacing: 5) {
+                        Text("推荐组合键")
+                            .font(HandworkStyle.caption)
+                            .foregroundStyle(HandworkStyle.textSecondary)
+                        HandworkKeycap(text: recommended.display)
+                    }
+                    if let conflict = recommendedConflicts[action] {
+                        Text(conflict)
+                            .font(HandworkStyle.caption)
+                            .foregroundStyle(HandworkStyle.warningInk)
+                            .multilineTextAlignment(.trailing)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.horizontal, 16).padding(.bottom, 9)
             }
         }
     }
@@ -572,8 +620,7 @@ private extension WindowCommand {
         case .topLeft, .topRight, .bottomLeft, .bottomRight: "四分屏"
         case .leftThird, .leftTwoThirds, .middleThird, .rightTwoThirds, .rightThird: "三分屏"
         case .nextDisplay, .previousDisplay: "跨显示器"
-        case .maximize, .center, .restore: "调整"
-        default: "调整"
+        case .maximize, .windowFullScreen, .center, .restore: "调整"
         }
     }
 
@@ -595,9 +642,9 @@ private extension WindowCommand {
         case .nextDisplay: "arrow.right.to.line"
         case .previousDisplay: "arrow.left.to.line"
         case .maximize: "arrow.up.left.and.arrow.down.right"
+        case .windowFullScreen: "rectangle.inset.filled"
         case .center: "scope"
         case .restore: "arrow.uturn.backward"
-        default: "rectangle.inset.filled"
         }
     }
 }
