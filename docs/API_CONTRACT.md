@@ -1,0 +1,164 @@
+# 三模块技术契约
+
+适用 `main` @ `2a95274`，Swift 工具链 6.0+、语言模式 v5、macOS 15+。`Package.swift` 定义 `Shoubian`（产物 `Puar`）、`PuarFinder`、共享 `FinderMenuKit` 和 `ShoubianTests`。下文以「新增」标记拟议符号。相对路径以仓库根为准，App、Windows、Finder、Capture 下的 Swift 文件均位于 `Sources/Shoubian/`。
+
+## 1. 窗口动作
+
+### 命令、入口与偏好
+
+新增 `WindowCommand.windowFullScreen`，rawValue 为 `windowFullScreen`，标题「窗口全屏」，`changesDisplay == false`。枚举声明与 `WindowCommand.groups[4]` 同时排为 `maximize → windowFullScreen → center → restore`。组展平等于 `allCases`。`WindowLayoutGrid.groups` 的「调整」引用该组，跨屏行继续按原视觉顺序。原有 `edge(at:in:retaining:)` 顶边仍指向 `.maximize`。`destination(for:screens:original:)` 在新分支返回原始可用区，供图标绘制、关闭避让和测试共用。
+
+- `WindowOptions` 共用同一 `AppDelegate.windows`。`SettingsView.swift` 的 `settingsGroupTitle` 归「调整」，`settingsSymbol` 新用 `rectangle.inset.filled`，补充窗口页搜索词。检查 `WindowWorkspaceView` 的 `.shortcuts`、`WindowCommandMenu` 的 `.menu`、`MenuContent` 搜索、`WorkspaceCommandPalette.swift` 的 `WorkspaceCommand` 和 `shortcutRow`。菜单执行前捕获 `model.prior`。用 `ToolAction.allCases` 的实际索引生成 Carbon ID，持久化只用字符串标识。
+- `WindowManager(defaults:)` 沿用注入的 `UserDefaults`，新增可观察属性见下表。界面只写属性，值改变即落盘。整数框提交或步进时夹紧，输入中间态留在本地，无效提交恢复上次有效值。保存后下次命令生效。`AppDelegate.reset()` 经同一属性恢复默认。
+
+| 新增属性 | 键 | 读取与写入 |
+| --- | --- | --- |
+| `avoidStageManager: Bool` | `windows.fullScreen.avoidStageManager` | 缺失或类型错误取 `false`，关闭保留宽度 |
+| `stageManagerWidth: Int` | `windows.fullScreen.stageManagerWidth` | 非布尔整数，缺失或非法取 110，读写均限 80…360 pt，步长 1 |
+| `ToolAction.window(.windowFullScreen)` 的快捷键 | `key.window.windowFullScreen` | 沿用 `KeyChord` JSON 的 `Data`；缺键走 `initial == nil`，清除写空 Data，恢复默认移除键 |
+
+### 可用区与方向
+
+新增下列内部契约，参数与返回均在 AX 全局逻辑点坐标系。`WindowCoordinates.displays` 已将 `NSScreen.visibleFrame` 相对主屏顶部翻转，`visibleAreas` 已排序。禁止二次翻转、重复扣菜单栏或按背板倍率放大宽度。
+
+```swift
+enum StageManagerSide { case left, right }
+// WindowManager 新增静态方法
+static func stageManagerSide(dockOrientation: String?) -> StageManagerSide
+static func fullScreenFrame(in area: CGRect, avoiding: Bool, width: Int, side: StageManagerSide) -> CGRect?
+```
+
+1. `perform(_:on:)` 继续处理模块、前台应用、忽略列表、AX 授权和焦点。`execute(_:on:screens:)` 先经原 `destination` 过滤 `isWindowArea`，调用 `screenIndex(for:in:)` 取与窗口交集最大者，同面积选距窗口中心最近者，仍并列取排在前者。负坐标正常，热拔插后按最新屏幕重算。无有效屏或窗口返回 `.noWindow`。
+2. 仅 `.windowFullScreen` 且开启避让时，每次读 `CFPreferencesCopyAppValue("orientation" as CFString, "com.apple.dock" as CFString) as? String`。`left → .right`，`right / bottom / nil / 未知 → .left`。这是程序坞位置代理规则，系统没有在本契约中保证条带几何。`com.apple.WindowManager` 的 `GloballyEnabled` 指示总开关，`AutoHide` 涉及可见性，均不代表侧别。显式预留由用户控制，读取失败也按左侧执行。实机按左、右、底部和自动隐藏分别比对。
+3. `fullScreenFrame` 对非有限、空或负尺寸返回 nil。关闭时返回 `area`。开启时 `d = min(CGFloat(min(360, max(80, width))), max(0, area.width - 1))`。左侧 `x = area.minX + d`，右侧 `x = area.minX`，宽 `area.width - d`，y 与高度沿用。小于等于 1 pt 时原样返回。例：`(-1440,24,1440,876)` 扣 110 后左侧 x 为 −1330、右侧为 −1440，宽均为 1330。
+4. 继续走 `ManagedWindow.constrained(_:within:)` 和 `WindowManager.apply`；本地最小尺寸迫使占用留白时优先确保窗口可见，尺寸无法满足时沿用 `.notResizable`。历史仍按首次实际变化保存，部分 AX 写入也保留还原点。原 18 项与拖动预览不进入新计算。
+
+### 热键与错误状态
+
+`WindowCommand.binding` 新映射 `kVK_Space`（49）和「空格」，`chord` 沿用 `UInt32(controlKey | optionKey)`（6144）。`Shortcuts.swift` 的 `ToolAction.initial` 为窗口项返回 nil。`SettingsView.swift` 中有文件私有的顶层 `ChordRecorder`，其 `Input.keyDown` / `performKeyEquivalent` 与 `Shortcuts.recordBinding` 一并汇入 `accept(_:for:)`。`KeyChord(event:)` 已识别空格，`sameBinding` 只比较 code 和 modifiers。
+
+| 时点 | 判定与可观察结果 |
+| --- | --- |
+| 显示推荐键、开始录键及回到前台 | 检查 `keys.chords` 中其他动作以及 `Shortcuts.systemBindings()`。它从 `CopySymbolicHotKeys` 读取启用项。核验样本命中 49/6144，输入源下一项常占用此键，聚焦、Finder 搜索以实际掩码为准。预检提示独立于 `keys.errors`，避免覆盖已生效键。系统先吞键时可取消或换键 |
+| 录键 | Esc、失焦或切页走 `stopRecording()`，恢复 `priorShortcutError`。无有效修饰键提示「请同时按住 ⌃、⌥ 或 ⌘」。同一有效绑定沿用现有引用 |
+| `Shortcuts.set` | 监听失败「快捷键监听未启动，请重新打开 Puar」；应用内重复「已被 Puar 中的其他命令使用」；系统匹配「此组合键已用于系统快捷键」。系统列表读取失败现返回空数组，仍须尝试独占注册 |
+| 注册与重试 | `RegisterEventHotKey` 使用 `kEventHotKeyExclusive`。非 `noErr` 或空引用提示「系统或其他应用已使用此组合键」。成功后才注销旧引用、更新 `chords`、清错、持久化。失败不覆盖旧引用或旧 Data。启动 `sync` 用 `persist: false`，失败保留原配置并标错，`retryBindings()` 重试。模块关闭或前台应用被忽略由 `hotKeyEnabled` 解除注册 |
+
+## 2. Finder 共享契约
+
+### 文件格式与生产路径
+
+`Sources/FinderMenuKit/FinderActions.swift` 中 `FinderFileTemplate` 依次追加 `word = "docx"`、`excel = "xlsx"`、`powerPoint = "pptx"`，标题 Word、Excel、PPT。`FinderSettings` 与 `FinderMenu.make` 继续按 `allCases` 过滤。`FinderSelection.creationDirectory` 决定目录。`PuarFinderSync` 只提交 `FinderCommand.create`，主应用 `FinderHost.perform` 领取后在后台调用 `create(in:)`。新增包内重载 `package func create(in directory: URL, templatesDirectory: URL) throws -> URL`，生产入口签名保留。`FinderAssistantTests` 现有 `allCases` 循环改用该重载显式传入仓库资源目录。
+
+- 模板源为 `Resources/Finder/Templates/Blank.docx`、`Blank.xlsx`、`Blank.pptx`。后续由同一离线生成器 `scripts/generate_finder_templates.py` 根据自写 ECMA-376 Transitional XML 和 Python 标准库生成，固定文件名与 SHA-256 清单，生成器支持向临时目录重建对比。禁止使用办公软件另存样本或联网拉取模板。
+- 当前 SwiftPM 无资源声明，`script/build_and_run.sh` 在临时根编译，`script/stage_release.py` 从原仓库显式组包。后续在签名前按白名单把三文件复制到 `Puar.app/Contents/Resources/Finder/Templates/`，缺一即打包失败。扩展只用枚举与请求。主应用通过 `Bundle.main.url(forResource:withExtension:subdirectory:)` 在 `Finder/Templates` 定位，固定映射、校验字节摘要后使用。无资源、不可读或摘要不符时抛可本地化错误「内置文件模板不可用，请重新安装 Puar」，由现有提示路径处理。无外部、工作目录或空数据兜底。SwiftPM 测试按测试文件所在位置注入路径。
+- 先获得完整 Data，再共用 `.withoutOverwriting`；仅 `CocoaError.fileWriteFileExists` 递增序号，其他错误直接上报。既有 txt/md、json、html 内容规则保留。成功返回实际 URL，由 `NSWorkspace.shared.activateFileViewerSelecting([file])` 选中。验证并发同名、已有文件内容、不可写目录及资源异常无空文件。
+
+### OOXML 验收约束
+
+三包均含 `[Content_Types].xml` 与 `_rels/.rels`，声明 rels/xml 默认类型、逐部件 Override 及根 officeDocument 关系。下表列全业务部件，带箭头的源 XML 必须有同级 `_rels/<源文件名>.rels`，从源位置解析相对目标，ID 唯一、引用闭合、目标存在且在包内。
+
+| 包 | 必备部件与最小语义 |
+| --- | --- |
+| Word | `word/document.xml`，`w:document/w:body` 内空 `w:p`，无外部样式依赖 |
+| Excel | `xl/workbook.xml` → `xl/worksheets/sheet1.xml`；`Sheet1`、`sheetId=1`、有效 `r:id`，工作表含空 `sheetData` |
+| PPT | `ppt/presentation.xml` → `slideMasters/slideMaster1.xml`、`slides/slide1.xml`（以下相对 ppt）；幻灯片 → `slideLayouts/slideLayout1.xml`，布局 → 母版，母版 → 布局及 `theme/theme1.xml`。使用合法母版、布局、幻灯片 ID，页尺寸与备注尺寸、空形状树及必要组属性、颜色映射、空白布局、完整主题颜色/字体/格式方案 |
+
+文件名按字典序、UTF-8 XML、LF、ZIP_STORED、无目录项，固定 DOS 时间 1980-01-01 00:00:00，普通文件 0644（ZIP `external_attr` 高 16 位 `0o100644`），单部件 ≤256 KiB。排除包注释、extra、加密、重复路径、外部关系、宏、嵌入对象、DTD、文档属性、作者、公司、路径和真实时间。`--scan` 对已有三种后缀执行 ZIP 与 XML 元数据初筛。业务交付另须三件齐全、独立解析内容类型和关系图、按 Open XML SDK 验证架构、重建比对、签名包解压核对和 Office/WPS 双端实测。
+### App Group、配置与显隐
+
+`FinderStore.shared()` 通过签名中的 `com.apple.security.application-groups` 取后缀 `.com.tiwei.puar.finder` 的组，用 `containerURL(forSecurityApplicationGroupIdentifier:)` 定位根下 `FinderMenus.json`。文件名是 FinderMenus，实际 Codable 类型为 `FinderPreferences`。主应用单写，`FinderSettingsModel.change` 每次重读、修改、`FinderStore.save` 原子替换，成功后再发布新状态。`Sources/PuarFinder/main.swift` 的 `menu(for:)` 每次重新读，保留展示租约去重。共享目录不可用或解码失败时沿用设置错误和扩展「右键助手设置…」回退，禁止用默认值覆盖原件。
+
+新增 `showOpenWithInMenu: Bool = true` 和编码键 `officeTemplates`，均加入 `CodingKeys`。内存仍用单个 `templates: Set<FinderFileTemplate>`。旧解码器直接读取 `Set<FinderFileTemplate>`，遇到新字符串会整份失败。新增显式 `encode(to:)`，逐个保留既有布尔键及 `applications`，将 `templates` 按枚举顺序拆为原四种后缀的 `templates` 数组与新三种后缀的 `officeTemplates` 数组，空数组也写出。应用记录 `id/name/path/pinned` 和数组顺序逐项保留。仅作结构示例：
+
+```json
+{"enabled":true,"copyPaths":true,"copyNames":true,"openWith":true,"showOpenWithInMenu":false,"newFile":true,"sendToPhone":true,"templates":["txt","md"],"officeTemplates":["docx","xlsx","pptx"],"applications":[]}
+```
+
+| 输入 | 新版 `init(from:)` / 存储结果 |
+| --- | --- |
+| 文件不存在 | `FinderStore.preferences()` 走 `.initial()`，默认应用发现逻辑、七格式全选、显隐开启 |
+| 已有文件，布尔缺失或 null | `decodeIfPresent(Bool.self, forKey:) ?? true`，包括新键，显式 false 优先。`applications` 缺失或 null 取 [] |
+| 两个格式字段均缺失或 null | 七格式全选 |
+| 旧文件显式提供 `templates`，含空数组 | 保留已选集合。缺失或 null 的 `officeTemplates` 不追加格式，空集仍为空集 |
+| 新文件提供 `officeTemplates` | 原数组缺失或 null 时原四项全选，显式数组按原值。两数组解码为字符串，原数组也接受已知 Office 后缀，另一个数组仅取 Office 后缀。合并、去重，未知字符串不启用；读文件不触发回写 |
+| 格式字段类型错误、元素非字符串、布尔错型、坏 JSON、无效应用记录 | 向上传播错误，保留原文件，重试重读 |
+| 旧程序读取新版文件 | 忽略两个新键，可解码原四种。旧扩展无法执行新显隐语义，旧主程序重写会丢弃新键，重新升级按旧配置回退。交付同版本主应用和扩展 |
+
+`model.flag(\.showOpenWithInMenu)` 仅修改该布尔。`FinderMenu.make` 的整个应用区条件为 `enabled && openWith && showOpenWithInMenu`。总开关关时整个菜单为空，功能关时 `FinderCommand.allowed(in:)` 同时拒绝应用操作。仅隐藏时 `allowed` 继续按 `enabled && openWith` 以及已配置应用 ID 校验，已发出的有效命令仍可完成。应用区可见时固定项按顺序一级展示，有未固定项时组二级菜单并追加「其他软件…」，否则展示独立「指定软件打开…」。新建继续受 `enabled && newFile && templates.contains(type)` 及目录条件约束。
+
+跨进程沿用 `puar-finder://request/<UUID>`，选区和命令只存组内 `Requests`。`take` 原子移动领取、检查时间差 ≤120 秒、非空文件 URL 及最新允许条件，重复调用不二次创建。对异常路径、外部 URL 和过期请求做拒绝测试。
+
+## 3. 截图与贴图
+
+### 偏好和截图叠加层
+
+新增 `CapturePreferences.defaultBoxKey = "capture.defaultBox"`（定义在 `Capture/CapturePreferences.swift`，供独立截图宿主编译）。标准 `UserDefaults`，Bool，缺失或非法取 true。新增共用设置行，两处均用 `@AppStorage(CapturePreferences.defaultBoxKey)`，初值 true，不缓存副本。`AppDelegate.reset()` 移除键。`WorkspaceFeatureTools.swift` 的 `WorkspaceCapture` 放在区域截图卡与贴图列表间，现有工作台侧栏实际标题为「截图与贴图」。`SettingsView.swift` 新增 `PreferencePage.capture = "截图"`，加入 `.features`、图标 `viewfinder`、关键词「截图 矩形 标注」与内容分支；`WorkspaceCommand.settingsPages` 自动枚举。
+
+1. `CaptureController.showSelector` 已传 `direct: tool != .capture`。新增 `RegionSelector` 初始化参数 `defaults: UserDefaults = .standard`，仅在普通截图有效选区首次 `mouseUp` 后、`showToolbar()` 前读键。首选标志按选区维护，`resetSelection()` 清零；拖动重裁、断屏重排、工具切换和 `marksChanged()` 均不得重新选工具。直接模式照旧回调。
+2. 从 `choose(_:)` 提取新增 `activateTool(_ tool: AnnotationTool) -> Bool`，与手动路径共用 `snapshotForSelection`、`MarkCanvas(snapshot, inline: true)`、选区 frame、层次、编辑回调及 first responder。首次开启选 `.box`，缺快照回退到无画布工具栏并允许手动重试。关闭时 `canvas == nil`。初始化只选工具，零笔画、零撤销、无待放弃标记。`showToolbar` 只排版，避免递归。`RegionAction.annotate.tool == .box`，经 `refreshControls → RegionToolButton.update(canvas:)` 驱动高亮和调色板。
+3. 现有 `RegionSelector.keyDown` 在无画布时支持方向键微调。新建空画布时保留选区微调与缩放手柄，更新选区同步 `recrop`，绘制后按既有画布规则处理。测试直接复制、保存、贴图，尤其检查 Retina 边界与透明像素。`MarkCanvas.tool` 仍默认 `.box`，`PinEditor` 初始化不读此键。
+
+### 焦点和 Esc 分发
+
+- `PinCollection.add` 在注册回调、追加并 `pin.reveal()` 后仅对新对象请求 `window.makeKey()` 和 `window.makeFirstResponder(surface)`。普通 `reveal` 用于批量恢复，避免抢焦点。`PinPanel` 已允许成为 key，保留 `.nonactivatingPanel` 和多空间显示。`PinSurface.mouseDown` 已显式取焦。系统拒绝取焦时尊重当前键窗口，不全局激活应用或注册全局 Esc。
+- 在 `PinSurface.swift` 的 `PinPanel.performKeyEquivalent(with:)` 与 `PinSurface.keyDown(with:)` 使用同一局部路由，裸 Esc（53，无控制、选项、命令、Shift）且事件属于该面板、`isKeyWindow`、`NSApp.keyWindow === window`、可见、无 sheet、无菜单跟踪时，非重复按下只调用一次 `PinnedImage.requestClose()` 并消费，重复事件直接消费。子控件或菜单正在处理取消时交还系统。禁止按数组末项或鼠标屏幕寻找目标。保留写入、草稿保护和 `windowWillClose` 的集合清理。
+- `PinnedImage.makeMenu()` 的关闭项继续以 `w + .command` 调用 `requestClose`，用标题补充「Esc」；全部关闭仍为 `w + [.command,.shift]` → `closePins` → `confirmCloseAll(from:)`。原菜单键等价处理继续转发，两条路径不能重复响应。
+- `PinEditor.swift` 当前取消按钮直接绑定 Esc。移除该绑定，在编辑面板按键入口统一仲裁 `performKeyEquivalent`、`keyDown` 与 `cancelOperation`，参考 `CaptureGeometry.swift` 中 `CapturePanel` 的候选保护和 `RegionSelector.escape()`。仅当前编辑器接收，一次按键只前进一步，忽略重复键。按钮点击沿用 `choose` 的明确取消语义。
+
+| 当前状态，按上到下优先 | 该次 Esc 的唯一结果 |
+| --- | --- |
+| 编辑面板已有 sheet | 交给 sheet，放弃确认默认「继续编辑」 |
+| `(window.firstResponder as? NSTextView)?.hasMarkedText() == true` | 交还文本系统，不消费候选取消，禁止继续进入关闭路径 |
+| `canvas.isEditingText` | `canvas.finishText()` 后焦点回画布，返回 |
+| `canvas.isRedacting` | `cancelRedaction()` 后返回 |
+| 其余 | `confirmDiscard` 检查 `hasPendingChanges`。无修改直接 `cancel()` 关闭编辑器，有修改仅明确选择放弃时关闭。原贴图继续存在 |
+
+## 4. 工作区、所有权与合并队列
+
+采用一个短期集成分支。由〔CEO〕控制队列和审批，以下均为计划。工作区昵称与本地分支可相差工具自动添加的命名前缀，变基前核对实际 ref。
+
+1. `design-three-modules` 提供设计、契约和校验入口。全新 `qa-design-three-modules` 前置评审后，设计分支变基最新 `main`，跑 `./scripts/validate.sh`，串行合入 `main`。从该提交创建 `feat/three-modules-enhancement`，三个模块的实现 PR 均指向此分支。设计与契约入主干前不开双端并行。
+2. 每次只接收一个 PR。子分支变基最新集成头，校验后快进合入，再处理下一个。先处理窗口的编译依赖，再集成 Finder 与截图。只对文件完全独立且上游契约已可编译的内容并行。复杂后端先经〔CTO〕核方案、〔CEO〕准开工。每个子工作区独立使用本地 `.build` 和 `dist`，复用 Xcode、Swift 6、Python 3.9+，无额外私有环境配置。
+3. 同步 `ctop007:main` 时先暂停队列，核对上游差异，经独立同步分支按同一变基、校验、审批顺序更新个人 `main`。由队列负责人协调集成分支基于新 `main` 一次变基并重验，活动分支依次重放各自增量。冲突退回后提交方处理，契约变更经〔CEO〕批准、〔CTO〕更新合入后双端同步。避免各模块各自合并上游或覆盖共享历史。
+4. 冻结集成头，全新 `qa-three-modules-<轮次>` 在完整树盲审，测试与报告排队合入。终审经老板确认，集成分支变基最新 `main`，复跑默认、全量和受影响实机项，再由〔CEO〕串行合入。基线变化须复核受影响路径。合入及删除子工作区前关闭各自启动的进程。
+
+| 归属 | 代码与依赖边界 |
+| --- | --- |
+| `be-windows` | `Windows/WindowCommand.swift`、`WindowManager.swift`、必要的 `App/Shortcuts.swift`，窗口逻辑测试。`ManagedWindow.swift` 复用原约束。在 `AppDelegate.swift` 仅接入窗口重置，合入后移交截图分支 |
+| `be-finder` | `Sources/FinderMenuKit/`、`Sources/PuarFinder/main.swift`、`Finder/FinderHost.swift`、三份资源和生成校验、打包复制与逻辑测试。`Package.swift` 当前无需新增依赖 |
+| `be-capture` | 新增 `CapturePreferences`、偏好读取与选择状态测试，窗口分支合入后接入 `AppDelegate.reset()` 的截图重置。如需拆出事件判定，用独立 Capture 文件，供界面调用 |
+| `fe-windows` → `fe-finder` → `fe-capture` | 单一写者负责 `App/SettingsView.swift`、`App/WorkspaceFeatureTools.swift`、`Windows/WindowControls.swift`、`Finder/FinderSettings.swift`、`Capture/RegionSelector.swift`、`RegionToolbar.swift`、`PinSurface.swift`、`PinnedImage.swift`、`PinCollection.swift`、`PinEditor.swift` 的界面与事件接线。按窗口、Finder、截图依次提交，分模块 PR 用各自独立 `fe-<topic>` 工作区顺序接力，上一工作区交付后再转移共享文件所有权 |
+| `qa-<topic>` | 独立新增回归测试、覆盖报告；每轮全新工作区，模型隔离由编排层执行 |
+
+窗口枚举与 `SettingsView.swift` 的两个穷举 switch 有编译依赖。先由前端在 `fe-window-prepare` 保留既有映射、为新增调整项预留通用分组和图标回退，再合窗口枚举及 `WindowManagementTests.testMagnetKeyboardMap` 的新增键码（插在 Return 与 C 之间），最后由前端收回显式穷举并完成控件。`WindowLayoutGridTests` 检查导航及紧凑宽度，`DesignShowcaseSnapshotTests` 的明暗设置清单随截图页更新。`WorkspaceNavigationTests`、`ShellHostTests`、`FinderAssistantTests`、`FinderSettingsTests`、`RegionToolbarTests`、`PinWindowTests` 及独立宿主均纳入调用点核对。
+
+## 5. 校验入口与现有脚本清单
+
+从 Git 工作树运行 `./scripts/validate.sh`。基线 `git ls-files script/` 实得 **18** 个文件，简报记为 20。下表按实际文件逐一列出。`scripts/` 是新增封装目录。
+
+| `script/` 文件 | 分类 | 前提或职责 |
+| --- | --- | --- |
+| `verify_swift_comments.sh` | 默认 | 传入 Sources，SwiftParser / SwiftSyntax 检查注释 |
+| `verify_window_management.sh` | 需人工 GUI · `--gui` | 固定编译 arm64 窗口宿主，AX、事件权限和无遮挡桌面 |
+| `verify_capture_app.sh` | 需人工 GUI · `--gui` | 独立编译截图宿主，签名、AX、保存面板和批量关图确认 |
+| `verify_settings_roundtrip.sh` | 需人工 GUI · `--gui` | candidate 模式，隔离目录与重签副本，校验候选 App、ZIP 和交互记录 |
+| `verify_clipboard_host.sh` | 需人工 GUI | 双宿主与隔离粘贴板，可选 AX |
+| `verify_translation_windows.sh` | 需人工 GUI | WindowServer 合成窗口证据 |
+| `verify_signed_menu.sh` | 需人工 GUI | 签名包、跨进程菜单与按键 |
+| `verify_recording_sync.py` | 可选 | 合成录制与时序分析，需 ffprobe 和专用输出目录 |
+| `verify_state_index.py` | 可选 | Python 与 Node 核对历史设计索引、文档及状态覆盖 |
+| `build_and_run.sh` | 可选 / 发布 | `--verify` 打包并启动、检查进程，`--package` 打包，`--release` 生成分架构发布物 |
+| `stage_release.py` | 发布专用 | 装配主应用、扩展、资源与签名 |
+| `make_icon.swift` | 发布专用 | 生成图标，会写资源 |
+| `package_source.py` | 发布专用 | 源码白名单归档，默认排除验收证据 |
+| `verify_source.py` | 发布专用 | 临时目录重建源码、比较载荷和签名 |
+| `verify_release.sh` | 发布专用 · GUI | 隔离安装、启动冒烟或空闲长测 |
+| `verify_upgrade_receipt.py` | 发布专用 | 配合旧包、隔离目录与升级回执 |
+| `install.sh` | 发布专用 | 安装、替换与扩展注册 |
+| `uninstall.sh` | 发布专用 | 卸载及运行状态检查 |
+
+- 默认 / `--quick` 执行扫描、Swift 注释检查、`swift build`（含类型检查）和定向 `swift test --filter`。窗口几何、布局导航和快捷键迁移取自窗口测试；截图覆盖多屏裁剪与坐标；设置覆盖 Finder 存储读写、权限失败重试与设置路由。截图和设置宿主脚本没有独立无头模式，快速组用对应逻辑测试，签名交互留给 GUI。后续将新增纯逻辑用例加入快速组。
+- `--full` 运行同样的扫描、静态检查和构建，改跑无过滤 `swift test`，包含需要可用桌面的 AppKit 用例。单列 XCTest 跳过原因。`--gui` 检查三个目标宿主用例确有通过记录，需先由 `script/build_and_run.sh --package` 生成同一提交的候选包和 ZIP，再运行快速组与上表三项 GUI 脚本。Intel 另做原生架构窗口实测。`--help` 显示参数。成功 0，参数错误 2，扫描或前提失败 1，构建和子脚本错误透传非零，命令缺失 127。退出 0 仅说明当前模式完成，实机权限、跳过项和发布包另验。
+- `--scan` 独立扫描 Git 已跟踪与未忽略新文件的工作树内容、相对文件名与符号链接目标。覆盖凭据模式、邮箱、主目录、常见网络地址与域名、私有模型配置规则。`PUAR_SCAN_TERMS_FILE` 可指向仓外逐行纯文本词表，补齐特定名称。既有公开网段、合成测试数据、代码标识符按文件绑定命中规则与完整原行集合的 SHA-256，新增或改写匹配行需逐项复核。通用规则也覆盖脚本自身。图片、编译资源与压缩依赖按二进制计数，来源与载荷另审。暂存与工作树一致后再验，另查提交消息和发布归档。
+- `script/package_source.py` 当前白名单含 `script`、`Resources`、`Sources`、`Tests`、`docs` 等，缺 `scripts` 和根 `LICENSE`。发布前补齐校验入口、生成器及许可证并重跑源码净室验证；Git 检出与源码 ZIP 分别验收，后者按 README 构建。
