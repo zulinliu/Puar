@@ -573,6 +573,7 @@ private extension WindowCommand {
         case .leftThird, .leftTwoThirds, .middleThird, .rightTwoThirds, .rightThird: "三分屏"
         case .nextDisplay, .previousDisplay: "跨显示器"
         case .maximize, .center, .restore: "调整"
+        default: "调整"
         }
     }
 
@@ -596,6 +597,7 @@ private extension WindowCommand {
         case .maximize: "arrow.up.left.and.arrow.down.right"
         case .center: "scope"
         case .restore: "arrow.uturn.backward"
+        default: "rectangle.inset.filled"
         }
     }
 }
