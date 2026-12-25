@@ -163,14 +163,16 @@ final class FinderAssistantTests: XCTestCase {
         XCTAssertFalse(try decode("{\"openWith\":false}").openWith)
         XCTAssertThrowsError(try decode("{\"templates\":[1]}"))
         XCTAssertThrowsError(try decode("{\"officeTemplates\":\"docx\"}"))
-        XCTAssertThrowsError(try decode("{\"showOpenWithInMenu\":\"false\"}"))
+        for legacy in ["true", "false", "null", "17", "\"anything\"", "[]", "{}"] {
+            XCTAssertNoThrow(try decode("{\"openWith\":false,\"showOpenWithInMenu\":\(legacy)}"))
+        }
         XCTAssertThrowsError(try decode("{\"applications\":[{}]}"))
 
         var preferences = try decode("{\"templates\":[\"txt\",\"docx\"],\"officeTemplates\":[\"pptx\"],\"showOpenWithInMenu\":false}")
         let encoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(preferences)) as! [String: Any]
         XCTAssertEqual(encoded["templates"] as? [String], ["txt"])
         XCTAssertEqual(encoded["officeTemplates"] as? [String], ["docx", "pptx"])
-        XCTAssertEqual(encoded["showOpenWithInMenu"] as? Bool, false)
+        XCTAssertNil(encoded["showOpenWithInMenu"])
         preferences.templates = []
         let empty = try JSONSerialization.jsonObject(with: JSONEncoder().encode(preferences)) as! [String: Any]
         XCTAssertEqual(empty["templates"] as? [String], [])
@@ -194,6 +196,22 @@ final class FinderAssistantTests: XCTestCase {
         XCTAssertEqual(try FinderStore(directory: directory).preferences(), prefs)
         XCTAssertThrowsError(try store.take(next))
         XCTAssertNil(FinderStore.requestID(URL(fileURLWithPath: "/tmp/request")))
+    }
+
+    func testLegacyOpenWithKeyIsIgnoredUntilNormalSave() throws {
+        let directory = try folder()
+        let url = directory.appendingPathComponent("FinderMenus.json")
+        let source = Data("{\"openWith\":false,\"showOpenWithInMenu\":{\"legacy\":[1,true,null]},\"templates\":[\"txt\"]}".utf8)
+        try source.write(to: url)
+        let store = FinderStore(directory: directory)
+        let preferences = try store.preferences()
+        XCTAssertFalse(preferences.openWith)
+        XCTAssertEqual(try Data(contentsOf: url), source)
+        try store.save(preferences)
+        let saved = try Data(contentsOf: url)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: saved) as? [String: Any])
+        XCTAssertNil(object["showOpenWithInMenu"])
+        XCTAssertFalse(try FinderStore(directory: directory).preferences().openWith)
     }
 
     @MainActor func testFinderIconPixelsFollowAppearanceAfterBitmapTransfer() throws {
@@ -236,7 +254,10 @@ final class FinderAssistantTests: XCTestCase {
     @MainActor func testPinnedApplicationsAndTogglesReachNativeMenu() throws {
         _ = NSApplication.shared
         let app = try XCTUnwrap(FinderApplication(url: URL(fileURLWithPath: "/System/Applications/TextEdit.app")))
-        var prefs = FinderPreferences(applications: [app])
+        let safariURL = try XCTUnwrap(NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Safari"))
+        var unpinned = try XCTUnwrap(FinderApplication(url: safariURL))
+        unpinned.pinned = false
+        var prefs = FinderPreferences(applications: [app, unpinned])
         let selection = try XCTUnwrap(FinderSelection(items: [], target: try folder(), isContainer: true))
         func menu() -> NSMenu? {
             FinderMenu.make(for: selection, preferences: prefs) { title, _ in
@@ -244,21 +265,21 @@ final class FinderAssistantTests: XCTestCase {
             }
         }
         XCTAssertEqual(menu()?.items.prefix(3).map(\.title), ["拷贝路径", "复制文件名", "用 \(app.name) 打开"])
-        prefs.applications[0].pinned = false
         prefs.copyNames = false
         prefs.templates = [.markdown]
-        prefs.showOpenWithInMenu = false
+        prefs.openWith = false
         let hidden = try XCTUnwrap(menu())
         XCTAssertNil(hidden.item(withTitle: "指定软件打开…"))
         XCTAssertNil(hidden.item(withTitle: "指定软件打开"))
-        XCTAssertNil(hidden.items.first { $0.title.hasPrefix("用 ") })
+        XCTAssertEqual(hidden.items.filter { $0.title.hasPrefix("用 ") }.map(\.title), ["用 \(app.name) 打开"])
         XCTAssertTrue(FinderCommand.openApplication(app.id).allowed(in: prefs))
-        XCTAssertTrue(prefs.applications[0].pinned == false)
-        prefs.showOpenWithInMenu = true
+        XCTAssertFalse(FinderCommand.openApplication(unpinned.id).allowed(in: prefs))
+        XCTAssertFalse(FinderCommand.chooseApplication.allowed(in: prefs))
+        prefs.openWith = true
         let modified = try XCTUnwrap(menu())
         XCTAssertNil(modified.item(withTitle: "复制文件名"))
         XCTAssertEqual(modified.item(withTitle: "新建文件")?.submenu?.items.map(\.title), ["Markdown (.md)"])
-        XCTAssertEqual(modified.item(withTitle: "指定软件打开")?.submenu?.items.first?.title, "用 \(app.name) 打开")
+        XCTAssertEqual(modified.item(withTitle: "指定软件打开")?.submenu?.items.first?.title, "用 \(unpinned.name) 打开")
         // 容器空白处右键不应显示「快传到手机」，选中文件右键时应显示。
         XCTAssertNil(modified.item(withTitle: "快传到手机"))
         let fileURL = try folder().appendingPathComponent("demo.mp4")
@@ -274,6 +295,8 @@ final class FinderAssistantTests: XCTestCase {
         XCTAssertNil(fileMenuWithoutTransfer.item(withTitle: "快传到手机"))
         prefs.enabled = false
         XCTAssertNil(menu())
+        XCTAssertFalse(FinderCommand.openApplication(app.id).allowed(in: prefs))
+        XCTAssertFalse(FinderCommand.chooseApplication.allowed(in: prefs))
     }
 
     func testMultiSelectionDeduplicatesAndJoinsPathsByNewline() throws {

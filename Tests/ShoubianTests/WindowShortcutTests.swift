@@ -93,20 +93,18 @@ final class WindowShortcutTests: XCTestCase {
         defaults.set(oldData, forKey: key)
         let oldRef = try XCTUnwrap(OpaquePointer(bitPattern: 1))
         let newRef = try XCTUnwrap(OpaquePointer(bitPattern: 2))
+        let finalRef = try XCTUnwrap(OpaquePointer(bitPattern: 3))
+        let sharedRef = try XCTUnwrap(OpaquePointer(bitPattern: 4))
         let expectedID = try XCTUnwrap(ToolAction.allCases.firstIndex(of: action)) + 1
-        var status: OSStatus = noErr
-        var nextRef: EventHotKeyRef? = oldRef
-        var rows: [[String: Any]] = []
-        var readStatus: OSStatus = noErr
-        var registrations: [KeyChord] = []
+        var statuses: [OSStatus] = [noErr]
+        var nextRefs: [EventHotKeyRef?] = [oldRef]
+        var registrations: [(KeyChord, OptionBits)] = []
         var unregistered: [EventHotKeyRef?] = []
-        let keys = Shortcuts(defaults: defaults, readSystemBindings: { self.systemBindings(rows, status: readStatus) },
-                             registerHotKey: { code, mask, eventID, _, flags, ref in
+        let keys = Shortcuts(defaults: defaults, registerHotKey: { code, mask, eventID, _, flags, ref in
             XCTAssertEqual(eventID.id, UInt32(expectedID))
-            XCTAssertEqual(flags, OptionBits(kEventHotKeyExclusive))
-            registrations.append(KeyChord(code: code, modifiers: mask, label: ""))
-            ref?.pointee = nextRef
-            return status
+            registrations.append((KeyChord(code: code, modifiers: mask, label: ""), flags))
+            ref?.pointee = nextRefs.isEmpty ? nil : nextRefs.removeFirst()
+            return statuses.isEmpty ? noErr : statuses.removeFirst()
         }, unregisterHotKey: { ref in
             unregistered.append(ref)
             return noErr
@@ -120,51 +118,44 @@ final class WindowShortcutTests: XCTestCase {
         var accepted: Bool?
         keys.recordBinding = { accepted = keys.set(self.action, $0) }
         defer { keys.recordBinding = nil }
-        func verifyPriorBinding() {
-            XCTAssertTrue(keys.isRegistered(action))
-            XCTAssertTrue(unregistered.isEmpty)
-            XCTAssertEqual(keys.chords[action], initial)
-            XCTAssertEqual(defaults.data(forKey: key), oldData)
-        }
-        rows = [symbolicRow()]
+        nextRefs = [newRef]
         keys.recordBinding?(chord)
-        XCTAssertEqual(accepted, false)
-        XCTAssertEqual(keys.errors[action], "此组合键已用于系统快捷键")
-        XCTAssertEqual(registrations.count, 1)
-        verifyPriorBinding()
-
-        readStatus = OSStatus(paramErr)
-        status = OSStatus(eventHotKeyExistsErr)
-        nextRef = nil
-        keys.recordBinding?(chord)
-        XCTAssertEqual(accepted, false)
-        XCTAssertEqual(keys.errors[action], "系统或其他应用已使用此组合键")
+        XCTAssertEqual(accepted, true)
+        XCTAssertNil(keys.errors[action])
         XCTAssertEqual(registrations.count, 2)
-        verifyPriorBinding()
+        XCTAssertEqual(registrations.suffix(1).first?.1, OptionBits(kEventHotKeyExclusive))
+        XCTAssertEqual(unregistered, [oldRef])
+        XCTAssertEqual(try JSONDecoder().decode(KeyChord.self, from: XCTUnwrap(defaults.data(forKey: key))), chord)
 
-        rows = [symbolicRow(enabled: false)]
-        readStatus = noErr
-        status = noErr
-        keys.recordBinding?(chord)
+        keys.recordBinding?(KeyChord(code: 50, modifiers: 6144, label: ""))
         XCTAssertEqual(accepted, false)
         XCTAssertEqual(keys.errors[action], "系统或其他应用已使用此组合键")
         XCTAssertEqual(registrations.count, 3)
-        verifyPriorBinding()
+        XCTAssertTrue(keys.isRegistered(action))
+        XCTAssertEqual(try JSONDecoder().decode(KeyChord.self, from: XCTUnwrap(defaults.data(forKey: key))), chord)
 
-        nextRef = newRef
-        keys.recordBinding?(chord)
+        statuses = [noErr]
+        nextRefs = [finalRef]
+        keys.recordBinding?(KeyChord(code: 50, modifiers: 6144, label: ""))
         XCTAssertEqual(accepted, true)
         XCTAssertEqual(registrations.count, 4)
-        XCTAssertTrue(registrations.last?.sameBinding(chord) == true)
-        XCTAssertEqual(unregistered, [oldRef])
+        XCTAssertTrue(registrations.last?.0.sameBinding(KeyChord(code: 50, modifiers: 6144, label: "")) == true)
+        XCTAssertEqual(unregistered, [oldRef, newRef])
         XCTAssertTrue(keys.isRegistered(action))
         XCTAssertNil(keys.errors[action])
+        statuses = [OSStatus(eventHotKeyExistsErr), noErr]
+        nextRefs = [nil, sharedRef]
+        keys.recordBinding?(chord)
+        XCTAssertEqual(accepted, true)
+        XCTAssertEqual(registrations.suffix(2).map(\.1), [OptionBits(kEventHotKeyExclusive), 0])
+        XCTAssertEqual(unregistered, [oldRef, newRef, finalRef])
         let renamed = KeyChord(code: chord.code, modifiers: chord.modifiers, label: "Space")
+        statuses = []
         XCTAssertTrue(keys.set(action, renamed))
-        XCTAssertEqual(registrations.count, 4)
+        XCTAssertEqual(registrations.count, 6)
         XCTAssertEqual(try JSONDecoder().decode(KeyChord.self, from: XCTUnwrap(defaults.data(forKey: key))), renamed)
         XCTAssertTrue(keys.restoreDefault(for: action))
-        XCTAssertEqual(unregistered, [oldRef, newRef])
+        XCTAssertEqual(unregistered, [oldRef, newRef, finalRef, sharedRef])
         XCTAssertNil(keys.chords[action])
         XCTAssertNil(defaults.object(forKey: key))
     }
@@ -178,7 +169,7 @@ final class WindowShortcutTests: XCTestCase {
         defaults.set(saved, forKey: key)
         let ref = try XCTUnwrap(OpaquePointer(bitPattern: 1))
         var occupied = true
-        let keys = Shortcuts(defaults: defaults, readSystemBindings: { [] }, registerHotKey: { _, _, _, _, _, result in
+        let keys = Shortcuts(defaults: defaults, registerHotKey: { _, _, _, _, _, result in
             guard !occupied else { return OSStatus(eventHotKeyExistsErr) }
             result?.pointee = ref
             return noErr
@@ -203,5 +194,41 @@ final class WindowShortcutTests: XCTestCase {
         keys.shutdown()
         XCTAssertFalse(keys.set(action, WindowCommand.windowFullScreen.chord))
         XCTAssertEqual(keys.errors[action], "快捷键监听未启动，请重新打开 Puar")
+    }
+
+    @MainActor func testSharedRetryFailureAndApplicationDuplicatePreserveOldRegistration() throws {
+        _ = NSApplication.shared
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let previous = KeyChord(code: 8, modifiers: 6400, label: "C")
+        let previousData = try JSONEncoder().encode(previous)
+        defaults.set(previousData, forKey: key)
+        let oldRef = try XCTUnwrap(OpaquePointer(bitPattern: 11))
+        var statuses: [OSStatus] = [noErr]
+        var refs: [EventHotKeyRef?] = [oldRef]
+        var calls = 0
+        var unregistered: [EventHotKeyRef?] = []
+        let duplicate = KeyChord(code: 50, modifiers: 6144, label: "")
+        defaults.set(try JSONEncoder().encode(duplicate), forKey: "key.capture")
+        let keys = Shortcuts(defaults: defaults, registerHotKey: { _, _, _, _, _, result in
+            calls += 1
+            result?.pointee = refs.isEmpty ? nil : refs.removeFirst()
+            return statuses.isEmpty ? noErr : statuses.removeFirst()
+        }, unregisterHotKey: { ref in unregistered.append(ref); return noErr })
+        defer { keys.shutdown() }
+        keys.sync { $0 == action }
+        XCTAssertEqual(calls, 1)
+        XCTAssertFalse(keys.set(action, duplicate))
+        XCTAssertEqual(calls, 1)
+        XCTAssertEqual(keys.errors[action], "已被 Puar 中的其他命令使用")
+        let recommended = WindowCommand.windowFullScreen.chord
+        statuses = [OSStatus(eventHotKeyExistsErr), OSStatus(eventHotKeyExistsErr)]
+        refs = [nil, nil]
+        XCTAssertFalse(keys.set(action, recommended))
+        XCTAssertEqual(calls, 3)
+        XCTAssertEqual(unregistered, [])
+        XCTAssertEqual(keys.chords[action], previous)
+        XCTAssertEqual(defaults.data(forKey: key), previousData)
     }
 }

@@ -55,6 +55,33 @@ final class WindowManagementTests: XCTestCase {
         XCTAssertEqual(try tile(.maximize), area)
     }
 
+    func testStageManagerAvoidanceAppliesToExactlyFourteenCommands() throws {
+        let avoiding = Set(WindowCommand.allCases.filter(\.avoidsStageManager))
+        let expected: Set<WindowCommand> = [.left, .right, .top, .bottom, .topLeft, .topRight, .bottomLeft,
+            .bottomRight, .leftThird, .leftTwoThirds, .middleThird, .rightTwoThirds, .rightThird, .windowFullScreen]
+        let unaffected: Set<WindowCommand> = [.maximize, .center, .restore, .nextDisplay, .previousDisplay]
+        XCTAssertEqual(avoiding, expected)
+        XCTAssertEqual(Set(WindowCommand.allCases).subtracting(avoiding), unaffected)
+
+        let area = CGRect(x: -1711, y: -311, width: 1711, height: 1079)
+        let frame = CGRect(x: -1300, y: -200, width: 600, height: 400)
+        for (side, width) in [(ResolvedStageManagerSide.left, 80), (.left, 110), (.left, 360),
+                              (.right, 80), (.right, 110), (.right, 360)] {
+            let inset = min(CGFloat(width), area.width - 1)
+            let avoidedArea = CGRect(x: side == .left ? area.minX + inset : area.minX, y: area.minY,
+                                     width: area.width - inset, height: area.height)
+            for command in WindowCommand.allCases {
+                let baseline = command.destination(for: frame, screens: [area], original: area)
+                let actual = command.destination(for: frame, screens: [area], original: area,
+                                                 avoidedArea: command.avoidsStageManager ? avoidedArea : nil)
+                XCTAssertEqual(actual, command.avoidsStageManager ?
+                    command.destination(for: frame, screens: [avoidedArea], original: area) : baseline,
+                    "\(command), \(side), \(width)")
+                if command == .maximize { XCTAssertEqual(actual, area) }
+            }
+        }
+    }
+
     func testDisplayTransferCenterRestoreAndEdges() throws {
         let a = CGRect(x: -1440, y: -200, width: 1440, height: 900)
         let b = CGRect(x: 0, y: 24, width: 2000, height: 1200)
@@ -223,6 +250,9 @@ final class WindowManagementTests: XCTestCase {
         XCTAssertEqual(drag.edge, .right)
         let target = CGRect(x: 480, y: 24, width: 480, height: 750)
         XCTAssertEqual(drag.tile, target)
+        let avoidedArea = CGRect(x: 110, y: 24, width: 850, height: 750)
+        XCTAssertEqual(drag.tile(avoidedArea: avoidedArea),
+                       WindowCommand.right.destination(for: start, screens: [avoidedArea], original: nil))
         drag.update(at: point(988), windowFrame: nil, displays: [screen])
         XCTAssertEqual(drag.tile, target)
         drag.update(at: point(987.5), windowFrame: nil, displays: [screen])

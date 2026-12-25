@@ -199,7 +199,7 @@ final class WindowFullScreenTests: XCTestCase {
         owner.contentMinSize = CGSize(width: 880, height: 400)
         let window = ManagedWindow.local(owner)
         XCTAssertNil(manager.execute(.windowFullScreen, on: window, screens: [area]))
-        XCTAssertEqual(window.frame, CGRect(x: 220, y: 40, width: 880, height: 760))
+        XCTAssertEqual(window.frame, CGRect(x: 360, y: 40, width: 880, height: 760))
         XCTAssertEqual(manager.originals[window], original)
     }
 }

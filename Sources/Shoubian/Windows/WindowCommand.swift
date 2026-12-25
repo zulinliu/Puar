@@ -44,10 +44,19 @@ enum WindowCommand: String, CaseIterable {
     }
 
     // 与辅助功能接口一致，所有矩形都使用以主屏左上角为原点的全局逻辑点坐标。
-    func destination(for window: CGRect, screens: [CGRect], original: CGRect?) -> CGRect? {
+    var avoidsStageManager: Bool {
+        switch self {
+        case .left, .right, .top, .bottom, .topLeft, .topRight, .bottomLeft, .bottomRight,
+             .leftThird, .leftTwoThirds, .middleThird, .rightTwoThirds, .rightThird, .windowFullScreen: return true
+        default: return false
+        }
+    }
+
+    func destination(for window: CGRect, screens: [CGRect], original: CGRect?, avoidedArea: CGRect? = nil) -> CGRect? {
         let screens = screens.filter(\.isWindowArea)
         guard let index = Self.screenIndex(for: window, in: screens) else { return nil }
-        let area = screens[index]
+        let area = avoidedArea ?? screens[index]
+        guard area.isWindowArea else { return nil }
         func tile(_ col: Int, _ end: Int, _ columns: Int, _ row: Int = 0, _ last: Int = 1, _ rows: Int = 1) -> CGRect {
             func edge(_ length: CGFloat, _ part: Int, _ total: Int) -> CGFloat {
                 (length * CGFloat(part) / CGFloat(total)).rounded()

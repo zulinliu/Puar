@@ -157,16 +157,13 @@ final class Shortcuts: ObservableObject {
     typealias RegisterHotKey = (UInt32, UInt32, EventHotKeyID, EventTargetRef?, OptionBits,
                                 UnsafeMutablePointer<EventHotKeyRef?>?) -> OSStatus
     private let defaults: UserDefaults
-    private let readSystemBindings: () -> [KeyChord]
     private let registerHotKey: RegisterHotKey
     private let unregisterHotKey: (EventHotKeyRef?) -> OSStatus
 
     init(defaults: UserDefaults = .standard,
-         readSystemBindings: @escaping () -> [KeyChord] = { Shortcuts.systemBindings() },
          registerHotKey: @escaping RegisterHotKey = RegisterEventHotKey,
          unregisterHotKey: @escaping (EventHotKeyRef?) -> OSStatus = UnregisterEventHotKey) {
         self.defaults = defaults
-        self.readSystemBindings = readSystemBindings
         self.registerHotKey = registerHotKey
         self.unregisterHotKey = unregisterHotKey
         var spec = [kEventHotKeyPressed, kEventHotKeyReleased].map {
@@ -243,20 +240,26 @@ final class Shortcuts: ObservableObject {
             if chords.contains(where: { $0.key != action && $0.value.sameBinding(chord) }) {
                 errors[action] = "已被 Puar 中的其他命令使用"; return false
             }
-            if readSystemBindings().contains(where: { $0.sameBinding(chord) }) {
-                errors[action] = "此组合键已用于系统快捷键"; return false
-            }
             guard let index = ToolAction.allCases.firstIndex(of: action) else {
                 errors[action] = "无法识别快捷键命令"; return false
             }
-            var ref: EventHotKeyRef?
             let id = EventHotKeyID(signature: 0x53424b59, id: UInt32(index + 1))
-            guard registerHotKey(chord.code, chord.modifiers, id, GetApplicationEventTarget(),
-                                 OptionBits(kEventHotKeyExclusive), &ref) == noErr, let ref else {
+            let allowsSharedRetry = action == .window(.windowFullScreen) &&
+                chord.code == UInt32(kVK_Space) && chord.modifiers == UInt32(controlKey | optionKey)
+            var registeredRef: EventHotKeyRef?
+            var status = registerHotKey(chord.code, chord.modifiers, id, GetApplicationEventTarget(),
+                                        OptionBits(kEventHotKeyExclusive), &registeredRef)
+            var newRef = status == noErr ? registeredRef : nil
+            if newRef == nil && allowsSharedRetry && status == OSStatus(eventHotKeyExistsErr) {
+                var sharedRef: EventHotKeyRef?
+                status = registerHotKey(chord.code, chord.modifiers, id, GetApplicationEventTarget(), 0, &sharedRef)
+                if status == noErr { newRef = sharedRef }
+            }
+            guard let newRef else {
                 errors[action] = "系统或其他应用已使用此组合键"; return false
             }
             unregister(action)
-            refs[action] = ref
+            refs[action] = newRef
         } else if chord == nil { unregister(action) }
         chords[action] = chord
         errors[action] = nil

@@ -108,7 +108,6 @@ package struct FinderPreferences: Codable, Equatable {
     package var copyPaths = true
     package var copyNames = true
     package var openWith = true
-    package var showOpenWithInMenu = true
     package var newFile = true
     package var sendToPhone = true
     package var templates = Set(FinderFileTemplate.allCases)
@@ -117,7 +116,7 @@ package struct FinderPreferences: Codable, Equatable {
     package init(applications: [FinderApplication]) { self.applications = applications }
 
     private enum CodingKeys: String, CodingKey {
-        case enabled, copyPaths, copyNames, openWith, showOpenWithInMenu, newFile, sendToPhone, templates, officeTemplates, applications
+        case enabled, copyPaths, copyNames, openWith, newFile, sendToPhone, templates, officeTemplates, applications
     }
 
     package init(from decoder: Decoder) throws {
@@ -126,7 +125,6 @@ package struct FinderPreferences: Codable, Equatable {
         copyPaths = try container.decodeIfPresent(Bool.self, forKey: .copyPaths) ?? true
         copyNames = try container.decodeIfPresent(Bool.self, forKey: .copyNames) ?? true
         openWith = try container.decodeIfPresent(Bool.self, forKey: .openWith) ?? true
-        showOpenWithInMenu = try container.decodeIfPresent(Bool.self, forKey: .showOpenWithInMenu) ?? true
         newFile = try container.decodeIfPresent(Bool.self, forKey: .newFile) ?? true
         sendToPhone = try container.decodeIfPresent(Bool.self, forKey: .sendToPhone) ?? true
         let original = try container.decodeIfPresent([String].self, forKey: .templates)
@@ -154,7 +152,6 @@ package struct FinderPreferences: Codable, Equatable {
         try container.encode(copyPaths, forKey: .copyPaths)
         try container.encode(copyNames, forKey: .copyNames)
         try container.encode(openWith, forKey: .openWith)
-        try container.encode(showOpenWithInMenu, forKey: .showOpenWithInMenu)
         try container.encode(newFile, forKey: .newFile)
         try container.encode(sendToPhone, forKey: .sendToPhone)
         try container.encode(FinderFileTemplate.allCases.filter { templates.contains($0) && !Self.officeTemplates.contains($0) }.map(\.rawValue), forKey: .templates)
@@ -230,7 +227,7 @@ package enum FinderCommand: Codable, Equatable {
         guard prefs.enabled else { return false }
         switch self {
         case .create(let template): return prefs.newFile && prefs.templates.contains(template)
-        case .openApplication(let id): return prefs.openWith && prefs.applications.contains { $0.id == id }
+        case .openApplication(let id): return prefs.applications.contains { $0.id == id && (prefs.openWith || $0.pinned) }
         case .chooseApplication: return prefs.openWith
         case .sendToPhone: return prefs.sendToPhone
         }
