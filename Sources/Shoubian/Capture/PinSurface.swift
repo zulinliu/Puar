@@ -35,11 +35,59 @@ final class PinShadowView: NSView {
 }
 
 @MainActor
+private final class PinMenuTracker {
+    static let shared = PinMenuTracker()
+    private var depth = 0
+    var isTracking: Bool { depth > 0 }
+    private var tokens = [NSObjectProtocol]()
+
+    private init() {
+        let center = NotificationCenter.default
+        tokens.append(center.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.depth += 1 }
+        })
+        tokens.append(center.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.depth = max(0, self.depth - 1)
+            }
+        })
+    }
+}
+
+@MainActor
 final class PinPanel: NSPanel {
+    var isMenuTracking: () -> Bool = { PinMenuTracker.shared.isTracking }
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+
+    static func isPlainEscape(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown, event.keyCode == 53 else { return false }
+        return event.modifierFlags.intersection([.control, .option, .command, .shift]).isEmpty
+    }
+
+    @discardableResult
+    func handlePlainEscape(_ event: NSEvent) -> Bool {
+        guard Self.isPlainEscape(event) else { return false }
+        let belongsToPanel = event.windowNumber == windowNumber && (event.window == nil || event.window === self)
+        guard belongsToPanel,
+              isKeyWindow,
+              NSApp.keyWindow === self,
+              isVisible,
+              attachedSheet == nil,
+              !isMenuTracking() else {
+            return false
+        }
+        if let text = firstResponder as? NSTextView, text.hasMarkedText() { return false }
+        guard !event.isARepeat else { return true }
+        (contentView as? PinSurface)?.pin?.requestClose()
+        return true
+    }
+
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if isKeyWindow, attachedSheet == nil, contentView?.menu?.performKeyEquivalent(with: event) == true { return true }
+        if isKeyWindow, attachedSheet == nil, isVisible, !isMenuTracking(),
+           contentView?.menu?.performKeyEquivalent(with: event) == true { return true }
+        if handlePlainEscape(event) { return true }
         return super.performKeyEquivalent(with: event)
     }
 }
@@ -202,6 +250,12 @@ final class PinSurface: NSView {
     }
     override func magnify(with event: NSEvent) { pin?.zoom(by: max(0.2, 1 + event.magnification)) }
     override func keyDown(with event: NSEvent) {
-        if menu?.performKeyEquivalent(with: event) != true { super.keyDown(with: event) }
+        if let panel = window as? PinPanel {
+            if panel.handlePlainEscape(event) { return }
+            if !panel.isMenuTracking(), menu?.performKeyEquivalent(with: event) == true { return }
+        } else if menu?.performKeyEquivalent(with: event) == true {
+            return
+        }
+        super.keyDown(with: event)
     }
 }

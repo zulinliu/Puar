@@ -5,7 +5,7 @@ import SwiftUI
 enum PreferencePage: String, CaseIterable {
     case general = "通用", shortcuts = "快捷键", modules = "模块", permissions = "权限"
     case ai = "AI 服务", routing = "智能路由", finder = "右键助手"
-    case windows = "窗口管理", clipboard = "剪贴板", translation = "翻译", data = "数据", about = "关于"
+    case windows = "窗口管理", capture = "截图", clipboard = "剪贴板", translation = "翻译", data = "数据", about = "关于"
 
     var symbol: String {
         switch self {
@@ -14,6 +14,7 @@ enum PreferencePage: String, CaseIterable {
         case .modules: "square.grid.2x2"
         case .permissions: "hand.raised"
         case .windows: "rectangle.split.2x1"
+        case .capture: "viewfinder"
         case .clipboard: "list.clipboard"
         case .ai: "cpu"
         case .routing: "point.3.connected.trianglepath.dotted"
@@ -31,6 +32,7 @@ enum PreferencePage: String, CaseIterable {
         case .modules: "启用模块 关闭模块 禁用工具"
         case .permissions: "系统授权 隐私 屏幕录制 麦克风 辅助功能 权限引导"
         case .windows: "窗口分屏 贴靠 拖动对齐 还原 忽略应用 窗口快捷键 窗口全屏 台前调度 避让 避开 左侧 右侧 避让宽度 ⌃⌥空格 ⌃⌥Space"
+        case .capture: "截图 矩形 标注"
         case .clipboard: "剪切板 历史保留时间 排除应用 粘贴 面板位置 快捷剪贴板"
         case .ai: "模型 服务商 接口 API Key 密钥 OpenAI Anthropic Claude Gemini DeepSeek 本地模型"
         case .routing: "网络代理 健康检查 故障切换 节点组 延迟 探测间隔"
@@ -53,7 +55,7 @@ private enum PreferenceGroup: String, CaseIterable {
     var pages: [PreferencePage] {
         switch self {
         case .preferences: [.general, .shortcuts, .modules, .permissions, .ai]
-        case .features: [.windows, .clipboard, .translation, .finder, .routing]
+        case .features: [.windows, .capture, .clipboard, .translation, .finder, .routing]
         case .maintenance: [.data, .about]
         }
     }
@@ -351,6 +353,10 @@ struct SettingsView: View {
                 window: { [weak app] in app?.settingsWindow },
                 openGuide: { [weak app] in app?.showPermissionOnboarding(openWorkspaceOnFinish: false) }
             )
+        case .capture:
+            PreferenceCard {
+                CaptureDefaultBoxRow()
+            }
         case .clipboard:
             ClipSettings(controller: app.clip, hostWindow: { [weak app] in app?.settingsWindow }, embedded: true,
                          shortcut: keys.chords[.clipboard]?.display ?? "未设置", configureShortcut: { app.showShortcutSettings(for: .clipboard) })

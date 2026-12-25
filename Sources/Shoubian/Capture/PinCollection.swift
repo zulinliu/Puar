@@ -31,6 +31,8 @@ final class PinCollection: ObservableObject {
         pin.closed = { [weak self, weak pin] in self?.pins.removeAll { $0 === pin }; self?.refresh() }
         pins.append(pin)
         pin.reveal()
+        pin.window.makeKey()
+        pin.window.makeFirstResponder(pin.surface)
     }
 
     func copy(_ pin: PinnedImage) -> Bool {

@@ -63,6 +63,9 @@ final class WorkspaceNavigationTests: XCTestCase {
         XCTAssertEqual(PreferencePage.matching("系统 日志").first, .data)
         XCTAssertEqual(PreferencePage.matching("快捷键").first, .shortcuts)
         XCTAssertEqual(PreferencePage.matching("麦克风").first, .permissions)
+        XCTAssertEqual(PreferencePage.matching("截图").first, .capture)
+        XCTAssertTrue(PreferencePage.matching("矩形").contains(.capture))
+        XCTAssertTrue(PreferencePage.matching("标注").contains(.capture))
     }
 
     func testDeepLinksRespectDisabledModulesAndLoadOnlyRequestedContents() throws {
