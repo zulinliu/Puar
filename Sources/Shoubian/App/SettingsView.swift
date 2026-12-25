@@ -34,7 +34,7 @@ enum PreferencePage: String, CaseIterable {
         case .clipboard: "剪切板 历史保留时间 排除应用 粘贴 面板位置 快捷剪贴板"
         case .ai: "模型 服务商 接口 API Key 密钥 OpenAI Anthropic Claude Gemini DeepSeek 本地模型"
         case .routing: "网络代理 健康检查 故障切换 节点组 延迟 探测间隔"
-        case .finder: "Finder 访达 拷贝路径 复制文件名 指定软件打开 常用软件 新建文件 快传到手机"
+        case .finder: "Finder 访达 拷贝路径 复制文件名 指定软件打开 右键菜单显示 常用软件 新建文件 Word Excel PPT docx xlsx pptx 快传到手机"
         case .translation: "默认译文 目标语言 划词翻译 翻译服务 同时对照 选中图标 翻译小图标 浮标 鼠标选词 EasyDict"
         case .data: "本地存储 导出 备份 系统运行日志 日志目录 恢复默认 重置 数据目录"
         case .about: "关于设置 版本 检查更新 软件更新 升级 诊断信息 反馈 GitHub"
