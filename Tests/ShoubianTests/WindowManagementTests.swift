@@ -6,13 +6,19 @@ import XCTest
 final class WindowManagementTests: XCTestCase {
     func testMagnetKeyboardMap() {
         let labels = ["⌃⌥←", "⌃⌥→", "⌃⌥↑", "⌃⌥↓", "⌃⌥U", "⌃⌥I", "⌃⌥J", "⌃⌥K",
-                      "⌃⌥D", "⌃⌥E", "⌃⌥F", "⌃⌥T", "⌃⌥G", "⌃⌥⌘→", "⌃⌥⌘←", "⌃⌥↩", "⌃⌥C", "⌃⌥⌫"]
-        let codes = [123, 124, 126, 125, 32, 34, 38, 40, 2, 14, 3, 17, 5, 124, 123, 36, 8, 51]
+                      "⌃⌥D", "⌃⌥E", "⌃⌥F", "⌃⌥T", "⌃⌥G", "⌃⌥⌘→", "⌃⌥⌘←", "⌃⌥↩", "⌃⌥空格", "⌃⌥C", "⌃⌥⌫"]
+        let codes = [123, 124, 126, 125, 32, 34, 38, 40, 2, 14, 3, 17, 5, 124, 123, 36, 49, 8, 51]
+        XCTAssertEqual(WindowCommand.allCases.count, 19)
+        XCTAssertEqual(WindowCommand.groups[4], [.maximize, .windowFullScreen, .center, .restore])
         XCTAssertEqual(WindowCommand.groups.flatMap { $0 }, WindowCommand.allCases)
         XCTAssertEqual(WindowCommand.allCases.map { $0.chord.display }, labels)
         XCTAssertEqual(WindowCommand.allCases.map { Int($0.chord.code) }, codes)
         XCTAssertNil(ToolAction.regionTranslation.initial)
         XCTAssertTrue(WindowCommand.allCases.allSatisfy { ToolAction.window($0).initial == nil })
+        XCTAssertEqual(WindowCommand.windowFullScreen.title, "窗口全屏")
+        XCTAssertEqual(WindowCommand.windowFullScreen.rawValue, "windowFullScreen")
+        XCTAssertFalse(WindowCommand.windowFullScreen.changesDisplay)
+        XCTAssertEqual(WindowCommand.windowFullScreen.chord.modifiers, 6144)
     }
 
     @MainActor func testUserBindingsWinOnUpgrade() throws {
@@ -61,8 +67,15 @@ final class WindowManagementTests: XCTestCase {
         let recovered = try XCTUnwrap(WindowCommand.restore.destination(for: right, screens: [b], original: original))
         XCTAssertTrue(b.contains(recovered))
         XCTAssertEqual(WindowCommand.center.destination(for: original, screens: [a], original: nil)?.midX, a.midX)
-        XCTAssertEqual(WindowCommand.edge(at: a.origin, in: a), .topLeft)
-        XCTAssertEqual(WindowCommand.edge(at: CGPoint(x: a.midX, y: a.minY), in: a), .maximize)
+        let edgeTargets: [(CGPoint, WindowCommand)] = [
+            (a.origin, .topLeft), (CGPoint(x: a.maxX, y: a.minY), .topRight),
+            (CGPoint(x: a.minX, y: a.maxY), .bottomLeft), (CGPoint(x: a.maxX, y: a.maxY), .bottomRight),
+            (CGPoint(x: a.minX, y: a.midY), .left), (CGPoint(x: a.maxX, y: a.midY), .right),
+            (CGPoint(x: a.midX, y: a.minY), .maximize), (CGPoint(x: a.midX, y: a.maxY), .bottom)
+        ]
+        for (point, expected) in edgeTargets {
+            XCTAssertEqual(WindowCommand.edge(at: point, in: a), expected)
+        }
         XCTAssertNil(WindowCommand.edge(at: CGPoint(x: a.midX, y: a.midY), in: a))
     }
 

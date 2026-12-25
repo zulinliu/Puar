@@ -2,6 +2,9 @@ import AppKit
 import Combine
 import SwiftUI
 
+enum StageManagerSide: String, Codable { case auto, left, right }
+enum ResolvedStageManagerSide { case left, right }
+
 struct WindowDrag {
     private(set) var start: CGRect
     let down: CGPoint
@@ -65,12 +68,35 @@ struct WindowDrag {
 
 @MainActor
 final class WindowManager: ObservableObject {
+    private enum FullScreenPreference {
+        static let avoid = "windows.fullScreen.avoidStageManager"
+        static let side = "windows.fullScreen.stageManagerSide"
+        static let width = "windows.fullScreen.stageManagerWidth"
+        static let defaultWidth = 110
+        static let widthRange = 80...360
+    }
+
     private let defaults: UserDefaults
+    private let readDockOrientation: () -> String?
     @Published var dragEnabled: Bool {
         didSet { defaults.set(dragEnabled, forKey: "windows.drag"); updateMonitors() }
     }
     @Published var restoreOnDrag: Bool {
         didSet { defaults.set(restoreOnDrag, forKey: "windows.unsnap") }
+    }
+    @Published var avoidStageManager: Bool {
+        didSet { defaults.set(avoidStageManager, forKey: FullScreenPreference.avoid) }
+    }
+    @Published var stageManagerSide: StageManagerSide {
+        didSet { defaults.set(stageManagerSide.rawValue, forKey: FullScreenPreference.side) }
+    }
+    @Published private var avoidanceWidth: Int
+    var stageManagerWidth: Int {
+        get { avoidanceWidth }
+        set {
+            avoidanceWidth = Self.clampedStageManagerWidth(newValue)
+            defaults.set(avoidanceWidth, forKey: FullScreenPreference.width)
+        }
     }
     var onIgnoredChange: (() -> Void)?
     @Published private(set) var ignored: [String: String] {
@@ -98,16 +124,59 @@ final class WindowManager: ObservableObject {
     }
     private var drag: Drag?
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, readDockOrientation: @escaping () -> String? = {
+        CFPreferencesCopyAppValue("orientation" as CFString, "com.apple.dock" as CFString) as? String
+    }) {
         self.defaults = defaults
+        self.readDockOrientation = readDockOrientation
         dragEnabled = defaults.object(forKey: "windows.drag") as? Bool ?? true
         restoreOnDrag = defaults.object(forKey: "windows.unsnap") as? Bool ?? true
+        let avoid = defaults.object(forKey: FullScreenPreference.avoid) as? NSNumber
+        avoidStageManager = avoid.map { CFGetTypeID($0) == CFBooleanGetTypeID() && $0.boolValue } ?? false
+        let side = defaults.object(forKey: FullScreenPreference.side) as? String
+        stageManagerSide = side.flatMap(StageManagerSide.init(rawValue:)) ?? .auto
+        avoidanceWidth = Self.savedStageManagerWidth(in: defaults)
         ignored = defaults.dictionary(forKey: "windows.ignored") as? [String: String] ?? [:]
         // 复用同一个窗口对象时不能沿用上次关闭前的位置，也不能因还原记录长期持有已关窗口。
         closedWindows = NotificationCenter.default.publisher(for: NSWindow.willCloseNotification).sink { [weak self] note in
             guard let self, let window = note.object as? NSWindow, originals[.local(window)] != nil else { return }
             forget(.local(window))
         }
+    }
+
+    func resetFullScreenPreferences() {
+        avoidStageManager = false
+        stageManagerSide = .auto
+        stageManagerWidth = FullScreenPreference.defaultWidth
+    }
+
+    private static func savedStageManagerWidth(in defaults: UserDefaults) -> Int {
+        guard let value = defaults.object(forKey: FullScreenPreference.width) as? NSNumber,
+              CFGetTypeID(value) == CFNumberGetTypeID(),
+              !CFNumberIsFloatType(value as CFNumber) else { return FullScreenPreference.defaultWidth }
+        let upper = FullScreenPreference.widthRange.upperBound
+        if value.compare(NSNumber(value: upper)) == .orderedDescending { return upper }
+        return clampedStageManagerWidth(value.intValue)
+    }
+
+    private static func clampedStageManagerWidth(_ width: Int) -> Int {
+        min(FullScreenPreference.widthRange.upperBound, max(FullScreenPreference.widthRange.lowerBound, width))
+    }
+
+    static func resolveStageManagerSide(_ side: StageManagerSide, dockOrientation: String?) -> ResolvedStageManagerSide {
+        switch side {
+        case .auto: return dockOrientation == "left" ? .right : .left
+        case .left: return .left
+        case .right: return .right
+        }
+    }
+
+    static func fullScreenFrame(in area: CGRect, avoiding: Bool, width: Int, side: ResolvedStageManagerSide) -> CGRect? {
+        guard area.size.width > 0, area.size.height > 0, area.isWindowArea else { return nil }
+        guard avoiding, area.width > 1 else { return area }
+        let inset = min(CGFloat(clampedStageManagerWidth(width)), area.width - 1)
+        let x = side == .left ? area.minX + inset : area.minX
+        return CGRect(x: x, y: area.minY, width: area.width - inset, height: area.height)
     }
 
     func ignore(_ app: NSRunningApplication) {
@@ -144,7 +213,13 @@ final class WindowManager: ObservableObject {
             return .noWindow
         }
         let fitted: CGRect
-        if command.changesDisplay && frame.size != target.size && !window.allowsResize,
+        if command == .windowFullScreen {
+            let orientation = avoidStageManager && stageManagerSide == .auto ? readDockOrientation() : nil
+            let side = Self.resolveStageManagerSide(stageManagerSide, dockOrientation: orientation)
+            guard let fullScreenTarget = Self.fullScreenFrame(in: target, avoiding: avoidStageManager,
+                                                              width: stageManagerWidth, side: side) else { return .noWindow }
+            fitted = window.constrained(fullScreenTarget, within: [target])
+        } else if command.changesDisplay && frame.size != target.size && !window.allowsResize,
            let index = WindowCommand.screenIndex(for: target, in: screens) {
             // 固定尺寸的窗口可以移动。换屏时沿用其原始大小，尽量保持同一对齐方式。
             fitted = ManagedWindow.align(target, size: frame.size, within: screens[index])

@@ -798,6 +798,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         shortcuts.sync(hotKeyEnabled)
         windows.dragEnabled = true
         windows.restoreOnDrag = true
+        windows.resetFullScreenPreferences()
         mouseScroll.reset()
         clip.resetInteractionPreferences()
         prefs.removeObject(forKey:"capture.translation.target"); prefs.removeObject(forKey:"menu.collapsed")
