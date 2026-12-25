@@ -20,7 +20,7 @@ cat > "$fixture/Contents/Info.plist" <<'PLIST'
 </dict></plist>
 PLIST
 xcrun swiftc -O -swift-version 5 -parse-as-library -target "$(uname -m)-apple-macos15" \
-  Sources/Shoubian/App/{ThemeAccent,HandworkStyle,HandworkComponents,MenuBarIcon,SettingsComponents}.swift Sources/Shoubian/AI/*.swift Sources/Shoubian/Capture/*.swift Tests/CaptureHostFixture/CaptureFixture.swift -o "$fixture/Contents/MacOS/CaptureFixture"
+  Sources/Shoubian/App/{AppLog,HandworkSlimScroller,LaunchAtLoginManager,MouseScrollReverser,PermissionOnboardingView,PermissionSettings,SafeDrawingFont,ThemeAccent,HandworkStyle,HandworkComponents,MenuBarIcon,SettingsComponents}.swift Sources/Shoubian/AI/*.swift Sources/Shoubian/Capture/*.swift Sources/Shoubian/Clipboard/*.swift Sources/Shoubian/Recording/{RecordingInput,RecordingMedia}.swift Tests/CaptureHostFixture/CaptureFixture.swift -o "$fixture/Contents/MacOS/CaptureFixture"
 codesign --force --sign - "$fixture"
 SHOUBIAN_CAPTURE_APP="$fixture" SHOUBIAN_CAPTURE_ROUND="$out" swift test --filter testSystemSaveAndBatchPinConfirmation
 printf '%s\n' "$out"
