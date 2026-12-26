@@ -5,7 +5,7 @@ import SwiftUI
 enum PreferencePage: String, CaseIterable {
     case general = "通用", shortcuts = "快捷键", modules = "模块", permissions = "权限"
     case ai = "AI 服务", routing = "智能路由", finder = "右键助手"
-    case windows = "窗口管理", clipboard = "剪贴板", translation = "翻译", data = "数据", about = "关于"
+    case windows = "窗口管理", capture = "截图", clipboard = "剪贴板", translation = "翻译", data = "数据", about = "关于"
 
     var symbol: String {
         switch self {
@@ -14,6 +14,7 @@ enum PreferencePage: String, CaseIterable {
         case .modules: "square.grid.2x2"
         case .permissions: "hand.raised"
         case .windows: "rectangle.split.2x1"
+        case .capture: "viewfinder"
         case .clipboard: "list.clipboard"
         case .ai: "cpu"
         case .routing: "point.3.connected.trianglepath.dotted"
@@ -30,11 +31,12 @@ enum PreferencePage: String, CaseIterable {
         case .shortcuts: "快捷键设置 热键 快捷方式 按键组合 键盘 冲突 shortcut hotkey"
         case .modules: "启用模块 关闭模块 禁用工具"
         case .permissions: "系统授权 隐私 屏幕录制 麦克风 辅助功能 权限引导"
-        case .windows: "窗口分屏 贴靠 拖动对齐 还原 忽略应用 窗口快捷键"
+        case .windows: "窗口分屏 贴靠 拖动对齐 还原 忽略应用 窗口快捷键 窗口全屏 台前调度 避让 避开 左侧 右侧 避让宽度 ⌃⌥空格 ⌃⌥Space"
+        case .capture: "截图 矩形 标注"
         case .clipboard: "剪切板 历史保留时间 排除应用 粘贴 面板位置 快捷剪贴板"
         case .ai: "模型 服务商 接口 API Key 密钥 OpenAI Anthropic Claude Gemini DeepSeek 本地模型"
         case .routing: "网络代理 健康检查 故障切换 节点组 延迟 探测间隔"
-        case .finder: "Finder 访达 拷贝路径 复制文件名 指定软件打开 常用软件 新建文件 快传到手机"
+        case .finder: "Finder 访达 拷贝路径 复制文件名 指定软件打开 常用软件 新建文件 Word Excel PPT docx xlsx pptx 快传到手机"
         case .translation: "默认译文 目标语言 划词翻译 翻译服务 同时对照 选中图标 翻译小图标 浮标 鼠标选词 EasyDict"
         case .data: "本地存储 导出 备份 系统运行日志 日志目录 恢复默认 重置 数据目录"
         case .about: "关于设置 版本 检查更新 软件更新 升级 诊断信息 反馈 GitHub"
@@ -53,7 +55,7 @@ private enum PreferenceGroup: String, CaseIterable {
     var pages: [PreferencePage] {
         switch self {
         case .preferences: [.general, .shortcuts, .modules, .permissions, .ai]
-        case .features: [.windows, .clipboard, .translation, .finder, .routing]
+        case .features: [.windows, .capture, .clipboard, .translation, .finder, .routing]
         case .maintenance: [.data, .about]
         }
     }
@@ -163,7 +165,9 @@ struct SettingsView: View {
             shortcutQuery = WorkspaceCommand.tool(action).title
             app.requestedShortcut = nil
         }
-        .onAppear { login.refresh() }
+        .onAppear {
+            login.refresh()
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             login.refresh()
         }
@@ -338,6 +342,10 @@ struct SettingsView: View {
                 window: { [weak app] in app?.settingsWindow },
                 openGuide: { [weak app] in app?.showPermissionOnboarding(openWorkspaceOnFinish: false) }
             )
+        case .capture:
+            PreferenceCard {
+                CaptureDefaultBoxRow()
+            }
         case .clipboard:
             ClipSettings(controller: app.clip, hostWindow: { [weak app] in app?.settingsWindow }, embedded: true,
                          shortcut: keys.chords[.clipboard]?.display ?? "未设置", configureShortcut: { app.showShortcutSettings(for: .clipboard) })
@@ -438,6 +446,8 @@ struct SettingsView: View {
 
     private func shortcutRow(_ action: ToolAction) -> some View {
         let chord = keys.chords[action]
+        let recommended = action.recommendedChord
+        let showsRecommended = recommended != nil && (chord == nil || recordingKey == action)
         return VStack(alignment: .trailing, spacing: 0) {
             PreferenceRow(page == .shortcuts ? WorkspaceCommand.tool(action).title : action.title, icon: action.settingsSymbol) {
                 HStack(spacing: 6) {
@@ -487,7 +497,7 @@ struct SettingsView: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(action.title + "，" + (chord?.display ?? "设置组合键"))
+                        .accessibilityLabel(action.title + "，" + (chord?.display ?? recommended.map { "设置组合键，推荐 \($0.display)" } ?? "设置组合键"))
                     }
                     Button {
                         stopRecording()
@@ -504,19 +514,38 @@ struct SettingsView: View {
             }
             if let error = keys.errors[action] {
                 Text(error).font(HandworkStyle.caption).foregroundStyle(HandworkStyle.dangerInk)
-                    .padding(.trailing, 16).padding(.bottom, 9)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(.horizontal, 16).padding(.bottom, showsRecommended ? 4 : 9)
             } else if !app.enabled(action), chord != nil {
                 Text("模块已关闭，启用后快捷键生效").font(HandworkStyle.caption).foregroundStyle(HandworkStyle.textSecondary)
-                    .padding(.trailing, 16).padding(.bottom, 9)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(.horizontal, 16).padding(.bottom, showsRecommended ? 4 : 9)
+            }
+            if showsRecommended, let recommended {
+                HStack(spacing: 6) {
+                    Text("推荐组合键")
+                        .font(HandworkStyle.caption)
+                        .foregroundStyle(HandworkStyle.textSecondary)
+                    RecommendedChordButton(actionTitle: action.title, chord: recommended) {
+                        if recordingKey != action { stopRecording() }
+                        commit(recommended, for: action)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.horizontal, 16).padding(.bottom, 9)
             }
         }
     }
 
     private func accept(_ chord: KeyChord, for action: ToolAction) {
         guard recordingKey == action else { return }
+        commit(chord, for: action)
+    }
+
+    private func commit(_ chord: KeyChord, for action: ToolAction) {
         if keys.set(action, chord) {
             priorShortcutError = nil
-            stopRecording()
+            if recordingKey == action { stopRecording() }
             keys.sync(app.hotKeyEnabled)
         }
     }
@@ -527,6 +556,38 @@ struct SettingsView: View {
         priorShortcutError = nil
         recordingKey = nil
         keys.recordBinding = nil
+    }
+}
+
+private struct RecommendedChordButton: View {
+    let actionTitle: String
+    let chord: KeyChord
+    let action: () -> Void
+    @State private var hovered = false
+    @Environment(\.displayScale) private var scale
+
+    var body: some View {
+        let shape = HandworkStyle.shape(HandworkStyle.Radius.button)
+        Button(action: action) {
+            HStack(spacing: 5) {
+                HandworkKeycap(text: chord.display)
+                Text("绑定")
+                    .font(HandworkStyle.caption)
+                    .foregroundStyle(hovered ? HandworkStyle.inkAccent : HandworkStyle.textSecondary)
+            }
+            .padding(.horizontal, 6)
+            .frame(minHeight: 22)
+            .background(hovered ? HandworkStyle.softAccent : HandworkStyle.surfaceElevated, in: shape)
+            .overlay {
+                shape.strokeBorder(hovered ? HandworkStyle.accent.opacity(0.45) : HandworkStyle.stroke,
+                                   lineWidth: HandworkStyle.hairline(scale))
+            }
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .help("直接绑定推荐组合键 \(chord.display)")
+        .accessibilityLabel("绑定「\(actionTitle)」推荐组合键 \(chord.display)")
     }
 }
 
@@ -572,7 +633,7 @@ private extension WindowCommand {
         case .topLeft, .topRight, .bottomLeft, .bottomRight: "四分屏"
         case .leftThird, .leftTwoThirds, .middleThird, .rightTwoThirds, .rightThird: "三分屏"
         case .nextDisplay, .previousDisplay: "跨显示器"
-        case .maximize, .center, .restore: "调整"
+        case .maximize, .windowFullScreen, .center, .restore: "调整"
         }
     }
 
@@ -594,6 +655,7 @@ private extension WindowCommand {
         case .nextDisplay: "arrow.right.to.line"
         case .previousDisplay: "arrow.left.to.line"
         case .maximize: "arrow.up.left.and.arrow.down.right"
+        case .windowFullScreen: "rectangle.inset.filled"
         case .center: "scope"
         case .restore: "arrow.uturn.backward"
         }

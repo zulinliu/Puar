@@ -342,4 +342,175 @@ final class PinWindowTests: XCTestCase {
         }
     }
 
+    @MainActor func testPinMenuShortcutLabelsAndEscRouting() throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let frame = CGRect(x: screen.visibleFrame.midX - 100, y: screen.visibleFrame.midY - 50, width: 140, height: 80)
+        let context = try XCTUnwrap(CGContext(data: nil, width: 140, height: 80, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let snapshot = RegionSnapshot(image: try XCTUnwrap(context.makeImage()), frame: frame)
+        let pins = PinCollection()
+        defer { pins.shutdown() }
+
+        pins.add(snapshot)
+        let first = pins.pins[0]
+        XCTAssertTrue(first.window.styleMask.contains(.nonactivatingPanel))
+        XCTAssertTrue(first.window.collectionBehavior.contains(.canJoinAllSpaces))
+
+        pins.add(RegionSnapshot(image: snapshot.image, frame: frame.offsetBy(dx: 40, dy: 40)))
+        let second = pins.pins[1]
+        XCTAssertEqual(pins.pins.count, 2)
+
+        // 菜单项保留 ⌘W / ⇧⌘W 并补充 Esc 提示。
+        let menu = try XCTUnwrap(first.picture.menu)
+        let closeItem = try XCTUnwrap(menu.item(withTitle: "关闭贴图（Esc）"))
+        XCTAssertEqual(closeItem.keyEquivalent, "w")
+        XCTAssertEqual(closeItem.keyEquivalentModifierMask, .command)
+        let closeAllItem = try XCTUnwrap(menu.item(withTitle: "关闭全部贴图…"))
+        XCTAssertEqual(closeAllItem.keyEquivalent, "w")
+        XCTAssertEqual(closeAllItem.keyEquivalentModifierMask, [.command, .shift])
+
+        func escapeEvent(for window: NSWindow, mods: NSEvent.ModifierFlags = [], repeated: Bool = false) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.keyEvent(
+                with: .keyDown,
+                location: .zero,
+                modifierFlags: mods,
+                timestamp: 0,
+                windowNumber: window.windowNumber,
+                context: nil,
+                characters: "\u{1b}",
+                charactersIgnoringModifiers: "\u{1b}",
+                isARepeat: repeated,
+                keyCode: 53
+            ))
+        }
+
+        // 批量恢复普通 reveal 不应抢焦点。
+        second.window.makeKey()
+        second.window.makeFirstResponder(second.surface)
+        let keyBeforeReveal = NSApp.keyWindow
+        first.reveal()
+        XCTAssertTrue(NSApp.keyWindow === keyBeforeReveal)
+
+        // 非 key / 修饰 Esc / 错窗口 / 重复按键 / 菜单跟踪保护。
+        XCTAssertFalse(PinPanel.isPlainEscape(try escapeEvent(for: second.window, mods: .command)))
+        XCTAssertFalse(PinPanel.isPlainEscape(try escapeEvent(for: second.window, mods: .option)))
+        XCTAssertFalse(PinPanel.isPlainEscape(try escapeEvent(for: second.window, mods: .control)))
+        XCTAssertFalse(PinPanel.isPlainEscape(try escapeEvent(for: second.window, mods: .shift)))
+        XCTAssertFalse(second.window.handlePlainEscape(try escapeEvent(for: first.window)))
+        XCTAssertFalse(second.window.handlePlainEscape(try escapeEvent(for: second.window, mods: .command)))
+        XCTAssertEqual(pins.pins.count, 2)
+
+        if NSApp.keyWindow === second.window {
+            second.window.isMenuTracking = { true }
+            XCTAssertFalse(second.window.handlePlainEscape(try escapeEvent(for: second.window)))
+            XCTAssertEqual(pins.pins.count, 2)
+            second.window.isMenuTracking = { false }
+
+            // 重复键被消费但不会关闭。
+            XCTAssertTrue(second.window.handlePlainEscape(try escapeEvent(for: second.window, repeated: true)))
+            XCTAssertEqual(pins.pins.count, 2)
+
+            // 裸 Esc 仅关闭当前 keyWindow 对应的那一张。
+            first.window.makeKey()
+            first.window.makeFirstResponder(first.surface)
+            XCTAssertTrue(first.window.performKeyEquivalent(with: try escapeEvent(for: first.window)))
+            XCTAssertEqual(pins.pins.map(\.id), [second.id])
+            XCTAssertFalse(first.window.isVisible)
+            XCTAssertTrue(second.window.isVisible)
+
+            // 经 PinSurface.keyDown 路由同样仅关闭当前贴图。
+            second.window.makeKey()
+            second.window.makeFirstResponder(second.surface)
+            second.surface.keyDown(with: try escapeEvent(for: second.window))
+            XCTAssertTrue(pins.pins.isEmpty)
+        }
+    }
+
+    @MainActor func testPinEditorEscPriorityStateMachine() async throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let context = try XCTUnwrap(CGContext(data: nil, width: 220, height: 120, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let image = try XCTUnwrap(context.makeImage())
+        let snapshot = RegionSnapshot(image: image, frame: CGRect(x: screen.visibleFrame.midX - 110, y: screen.visibleFrame.midY - 60, width: 220, height: 120))
+        let pins = PinCollection()
+        defer { pins.shutdown() }
+        pins.add(snapshot)
+        let pin = pins.pins[0]
+        pin.annotate()
+        let editor = try XCTUnwrap(pin.editor)
+
+        // 取消按钮不应直接绑定 Esc keyEquivalent。
+        let toolbar = try XCTUnwrap(editor.window.contentView?.subviews.compactMap { $0 as? RegionToolbar }.first)
+        let cancelButton = try XCTUnwrap(toolbar.subviews.compactMap { $0 as? RegionToolButton }.first { $0.item == .cancel })
+        XCTAssertEqual(cancelButton.keyEquivalent, "")
+
+        func escEvent(repeated: Bool = false) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.keyEvent(
+                with: .keyDown,
+                location: .zero,
+                modifierFlags: [],
+                timestamp: 0,
+                windowNumber: editor.window.windowNumber,
+                context: nil,
+                characters: "\u{1b}",
+                charactersIgnoringModifiers: "\u{1b}",
+                isARepeat: repeated,
+                keyCode: 53
+            ))
+        }
+
+        // 优先级 2 & 3：文字编辑中有候选词时交还文本系统；无候选词时完成文字并把焦点交回画布。
+        let textButton = try XCTUnwrap(toolbar.subviews.compactMap { $0 as? RegionToolButton }.first { $0.item == .text })
+        textButton.performClick(nil)
+        let clickPoint = editor.canvas.convert(CGPoint(x: editor.canvas.bounds.midX, y: editor.canvas.bounds.midY), to: nil)
+        let down = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: clickPoint, modifierFlags: [],
+            timestamp: 0, windowNumber: editor.window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+        editor.canvas.mouseDown(with: down)
+        let textView = try XCTUnwrap(editor.canvas.subviews.compactMap { $0 as? NSTextView }.first)
+        editor.window.makeFirstResponder(textView)
+        textView.setMarkedText("ni", selectedRange: NSRange(location: 2, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertTrue(textView.hasMarkedText())
+        XCTAssertFalse(editor.window.performKeyEquivalent(with: try escEvent()))
+        XCTAssertTrue(editor.canvas.isEditingText)
+        XCTAssertTrue(editor.window.isVisible)
+
+        textView.insertText("你好", replacementRange: NSRange(location: 0, length: textView.string.utf16.count))
+        XCTAssertFalse(textView.hasMarkedText())
+        // 重复按键被消费但不会触发状态前进。
+        XCTAssertTrue(editor.window.performKeyEquivalent(with: try escEvent(repeated: true)))
+        XCTAssertTrue(editor.canvas.isEditingText)
+        XCTAssertTrue(editor.window.performKeyEquivalent(with: try escEvent()))
+        XCTAssertFalse(editor.canvas.isEditingText)
+        XCTAssertTrue(editor.window.firstResponder === editor.canvas)
+        XCTAssertTrue(editor.window.isVisible)
+
+        // 优先级 4：自动打码进行中优先取消打码任务。
+        editor.canvas.recognizeLines = { _ in try await Task.sleep(for: .seconds(5)); return [] }
+        editor.canvas.toggleRedaction { _ in XCTFail("Esc 应取消打码而不是回调完成") }
+        XCTAssertTrue(editor.canvas.isRedacting)
+        XCTAssertTrue(editor.window.performKeyEquivalent(with: try escEvent()))
+        XCTAssertFalse(editor.canvas.isRedacting)
+        XCTAssertTrue(editor.window.isVisible)
+
+        // 优先级 5 & 1：有未保存修改时弹放弃确认 sheet；已有 sheet 时交还 sheet。
+        XCTAssertTrue(editor.hasPendingChanges)
+        XCTAssertTrue(editor.window.performKeyEquivalent(with: try escEvent()))
+        let sheet = try XCTUnwrap(editor.window.attachedSheet)
+        XCTAssertFalse(editor.handleEscape())
+        XCTAssertFalse(editor.window.performKeyEquivalent(with: try escEvent()))
+        XCTAssertTrue(editor.window.isVisible)
+        editor.window.endSheet(sheet, returnCode: .alertFirstButtonReturn)
+        XCTAssertTrue(editor.window.isVisible)
+        XCTAssertTrue(pin.window.isVisible)
+
+        // 无修改时 Esc 直接关闭编辑器且原贴图保留。
+        editor.canvas.undoMark()
+        XCTAssertFalse(editor.hasPendingChanges)
+        XCTAssertTrue(editor.window.performKeyEquivalent(with: try escEvent()))
+        XCTAssertFalse(editor.window.isVisible)
+        XCTAssertTrue(pin.window.isVisible)
+    }
+
 }

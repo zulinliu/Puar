@@ -92,6 +92,12 @@ with (dist / ".build.lock").open("w") as lock, tempfile.TemporaryDirectory(dir=d
     shutil.copyfile(root / "Resources/Assets.car", resources / "Assets.car")
     shutil.copyfile(root / "Resources/m1ddc-LICENSE.txt", resources / "m1ddc-LICENSE.txt")
     shutil.copytree(root / "Resources/AIProviders", resources / "AIProviders")
+    template_source = root / "Resources/Finder/Templates"
+    template_names = ("Blank.docx", "Blank.xlsx", "Blank.pptx")
+    missing_templates = [name for name in template_names if not (template_source / name).is_file()]
+    if missing_templates:
+        raise SystemExit("缺少 Finder 内置模板：" + ", ".join(missing_templates))
+    shutil.copytree(template_source, resources / "Finder/Templates")
     for localization in ("zh-Hans.lproj", "en.lproj"):
         shutil.copytree(root / "Resources" / localization, resources / localization)
     identity = signing_identity([folder / name for name in (app.name, "手作.app")

@@ -308,13 +308,17 @@ final class RegionSelector: NSView {
     private var notice: String? { didSet { if notice != oldValue { updateDimensions() } } }
     var onExtractedText: ((String, Int) -> Void)?
     private var sharing: NSSharingServicePicker?
+    private let defaults: UserDefaults
+    private var appliedDefaultTool = false
     private var resizingCrop = false
 
-    init(frame: CGRect, backdrop: NSImage?, scale: CGFloat, direct: Bool, windowFrames: [CGRect] = []) {
+    init(frame: CGRect, backdrop: NSImage?, scale: CGFloat, direct: Bool, windowFrames: [CGRect] = [],
+         defaults: UserDefaults = .standard) {
         self.backdrop = backdrop
         self.scale = scale
         self.direct = direct
         self.windowFrames = direct ? [] : windowFrames
+        self.defaults = defaults
         sizeBadge = SelectionSizeBadge(recording: direct && backdrop == nil)
         super.init(frame: frame)
         outline.frame = bounds
@@ -329,6 +333,10 @@ final class RegionSelector: NSView {
     required init?(coder: NSCoder) { nil }
     override var acceptsFirstResponder: Bool { true }
     private var valid: Bool { selection.width >= 4 && selection.height >= 4 }
+    private var hasEmptyCanvas: Bool {
+        guard let canvas else { return false }
+        return canvas.marks.isEmpty && !canvas.isEditingText && !canvas.isRedacting
+    }
 
     var needsPreservation: Bool {
         saving || window?.attachedSheet != nil || canvas?.hasPendingChanges == true
@@ -513,7 +521,7 @@ final class RegionSelector: NSView {
         outlineColor.setStroke()
         border.lineWidth = isRecordingRange ? 1.5 : 2.5
         border.stroke()
-        if canvas == nil || canvas?.tool == .select || resizingCrop {
+        if canvas == nil || hasEmptyCanvas || canvas?.tool == .select || resizingCrop {
             outlineColor.setFill()
             for handle in SelectionHandle.all {
                 let p = handle.point(in: selection)
@@ -649,7 +657,17 @@ final class RegionSelector: NSView {
             }
             return
         }
-        if direct { onSelect?(selection, nil) } else { showToolbar() }
+        if direct {
+            onSelect?(selection, nil)
+        } else {
+            if !appliedDefaultTool {
+                appliedDefaultTool = true
+                if CapturePreferences.defaultBox(in: defaults) {
+                    _ = activateTool(.box)
+                }
+            }
+            showToolbar()
+        }
     }
 
     private func showToolbar() {
@@ -708,6 +726,23 @@ final class RegionSelector: NSView {
         else { refreshControls() }
     }
 
+    @discardableResult
+    private func activateTool(_ tool: AnnotationTool) -> Bool {
+        if canvas == nil {
+            guard let snapshot = snapshotForSelection?(selection) else { return false }
+            let view = MarkCanvas(snapshot, inline: true)
+            view.frame = selection
+            addSubview(view, positioned: .below, relativeTo: outline)
+            canvas = view
+            view.onBeginEdit = { [weak self] in self?.cancelRecognition() }
+            view.onChange = { [weak self] in self?.marksChanged() }
+        }
+        canvas?.finishText()
+        canvas?.tool = tool
+        window?.makeFirstResponder(canvas)
+        return true
+    }
+
     @objc private func choose(_ button: RegionToolButton) {
         guard !saving else { return }
         let action = button.item
@@ -718,18 +753,7 @@ final class RegionSelector: NSView {
         if [.cancel, .redraw, .record, .scrollCapture].contains(action), !allowsDiscard(.toolbar(action)) { return }
         cancelRecognition()
         if let tool = action.tool {
-            if canvas == nil {
-                guard let snapshot = snapshotForSelection?(selection) else { NSSound.beep(); return }
-                let view = MarkCanvas(snapshot, inline: true)
-                view.frame = selection
-                addSubview(view, positioned: .below, relativeTo: outline)
-                canvas = view
-                view.onBeginEdit = { [weak self] in self?.cancelRecognition() }
-                view.onChange = { [weak self] in self?.marksChanged() }
-            }
-            canvas?.finishText()
-            canvas?.tool = tool
-            window?.makeFirstResponder(canvas)
+            guard activateTool(tool) else { NSSound.beep(); return }
             showToolbar()
             return
         }
@@ -901,6 +925,7 @@ final class RegionSelector: NSView {
         canvas?.finishText()
         canvas?.removeFromSuperview()
         canvas = nil
+        appliedDefaultTool = false
         window?.makeFirstResponder(self)
         selection = .zero
         drag = nil
@@ -926,11 +951,20 @@ final class RegionSelector: NSView {
     override func keyDown(with event: NSEvent) {
         guard !saving else { return }
         if copyPixel(with: event) { return }
-        if valid, !direct, drag == nil, canvas == nil, scale > 0,
+        let canNudgeSelection = canvas == nil || hasEmptyCanvas
+        if valid, !direct, drag == nil, canNudgeSelection, scale > 0,
            let delta = CaptureGeometry.arrowDelta(event, pixel: CGSize(width: 1 / scale, height: 1 / scale)) {
             cancelRecognition()
             crossedScreen = false
-            selection = CaptureGeometry.inside(selection.offsetBy(dx: delta.x, dy: delta.y), bounds)
+            let next = CaptureGeometry.inside(selection.offsetBy(dx: delta.x, dy: delta.y), bounds)
+            if let canvas {
+                guard let snapshot = snapshotForSelection?(next) else { return }
+                selection = next
+                canvas.recrop(snapshot)
+                canvas.frame = selection
+            } else {
+                selection = next
+            }
             window?.invalidateCursorRects(for: self)
             showToolbar()
             needsDisplay = true

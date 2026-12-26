@@ -5,12 +5,12 @@ enum WindowCommand: String, CaseIterable {
     case left, right, top, bottom
     case topLeft, topRight, bottomLeft, bottomRight
     case leftThird, leftTwoThirds, middleThird, rightTwoThirds, rightThird
-    case nextDisplay, previousDisplay, maximize, center, restore
+    case nextDisplay, previousDisplay, maximize, windowFullScreen, center, restore
 
     static let groups: [[Self]] = [
         [.left, .right, .top, .bottom], [.topLeft, .topRight, .bottomLeft, .bottomRight],
         [.leftThird, .leftTwoThirds, .middleThird, .rightTwoThirds, .rightThird],
-        [.nextDisplay, .previousDisplay], [.maximize, .center, .restore]
+        [.nextDisplay, .previousDisplay], [.maximize, .windowFullScreen, .center, .restore]
     ]
 
     private var binding: (title: String, code: Int, key: String) {
@@ -31,6 +31,7 @@ enum WindowCommand: String, CaseIterable {
         case .nextDisplay: ("下一个显示器", kVK_RightArrow, "→")
         case .previousDisplay: ("上一个显示器", kVK_LeftArrow, "←")
         case .maximize: ("最大化", kVK_Return, "↩")
+        case .windowFullScreen: ("窗口全屏", kVK_Space, "空格")
         case .center: ("居中", kVK_ANSI_C, "C")
         case .restore: ("还原", kVK_Delete, "⌫")
         }
@@ -43,10 +44,19 @@ enum WindowCommand: String, CaseIterable {
     }
 
     // 与辅助功能接口一致，所有矩形都使用以主屏左上角为原点的全局逻辑点坐标。
-    func destination(for window: CGRect, screens: [CGRect], original: CGRect?) -> CGRect? {
+    var avoidsStageManager: Bool {
+        switch self {
+        case .left, .right, .top, .bottom, .topLeft, .topRight, .bottomLeft, .bottomRight,
+             .leftThird, .leftTwoThirds, .middleThird, .rightTwoThirds, .rightThird, .windowFullScreen: return true
+        default: return false
+        }
+    }
+
+    func destination(for window: CGRect, screens: [CGRect], original: CGRect?, avoidedArea: CGRect? = nil) -> CGRect? {
         let screens = screens.filter(\.isWindowArea)
         guard let index = Self.screenIndex(for: window, in: screens) else { return nil }
-        let area = screens[index]
+        let area = avoidedArea ?? screens[index]
+        guard area.isWindowArea else { return nil }
         func tile(_ col: Int, _ end: Int, _ columns: Int, _ row: Int = 0, _ last: Int = 1, _ rows: Int = 1) -> CGRect {
             func edge(_ length: CGFloat, _ part: Int, _ total: Int) -> CGFloat {
                 (length * CGFloat(part) / CGFloat(total)).rounded()
@@ -69,7 +79,7 @@ enum WindowCommand: String, CaseIterable {
         case .middleThird: return tile(1, 2, 3)
         case .rightTwoThirds: return tile(1, 3, 3)
         case .rightThird: return tile(2, 3, 3)
-        case .maximize: return area
+        case .maximize, .windowFullScreen: return area
         case .center:
             let size = window.clamped(to: area).size
             return CGRect(x: (area.midX - size.width / 2).rounded(), y: (area.midY - size.height / 2).rounded(),

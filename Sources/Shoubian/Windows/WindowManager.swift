@@ -2,6 +2,9 @@ import AppKit
 import Combine
 import SwiftUI
 
+enum StageManagerSide: String, Codable { case auto, left, right }
+enum ResolvedStageManagerSide { case left, right }
+
 struct WindowDrag {
     private(set) var start: CGRect
     let down: CGPoint
@@ -25,6 +28,11 @@ struct WindowDrag {
     var tile: CGRect? {
         guard let display, let edge else { return nil }
         return edge.destination(for: start, screens: [display.visibleArea], original: nil)
+    }
+
+    func tile(avoidedArea: CGRect?) -> CGRect? {
+        guard let display, let edge else { return nil }
+        return edge.destination(for: start, screens: [display.visibleArea], original: nil, avoidedArea: avoidedArea)
     }
 
     func hasTravelled(to point: CGPoint) -> Bool {
@@ -65,12 +73,35 @@ struct WindowDrag {
 
 @MainActor
 final class WindowManager: ObservableObject {
+    private enum FullScreenPreference {
+        static let avoid = "windows.fullScreen.avoidStageManager"
+        static let side = "windows.fullScreen.stageManagerSide"
+        static let width = "windows.fullScreen.stageManagerWidth"
+        static let defaultWidth = 110
+        static let widthRange = 80...360
+    }
+
     private let defaults: UserDefaults
+    private let readDockOrientation: () -> String?
     @Published var dragEnabled: Bool {
         didSet { defaults.set(dragEnabled, forKey: "windows.drag"); updateMonitors() }
     }
     @Published var restoreOnDrag: Bool {
         didSet { defaults.set(restoreOnDrag, forKey: "windows.unsnap") }
+    }
+    @Published var avoidStageManager: Bool {
+        didSet { defaults.set(avoidStageManager, forKey: FullScreenPreference.avoid) }
+    }
+    @Published var stageManagerSide: StageManagerSide {
+        didSet { defaults.set(stageManagerSide.rawValue, forKey: FullScreenPreference.side) }
+    }
+    @Published private var avoidanceWidth: Int
+    var stageManagerWidth: Int {
+        get { avoidanceWidth }
+        set {
+            avoidanceWidth = Self.clampedStageManagerWidth(newValue)
+            defaults.set(avoidanceWidth, forKey: FullScreenPreference.width)
+        }
     }
     var onIgnoredChange: (() -> Void)?
     @Published private(set) var ignored: [String: String] {
@@ -98,16 +129,59 @@ final class WindowManager: ObservableObject {
     }
     private var drag: Drag?
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, readDockOrientation: @escaping () -> String? = {
+        CFPreferencesCopyAppValue("orientation" as CFString, "com.apple.dock" as CFString) as? String
+    }) {
         self.defaults = defaults
+        self.readDockOrientation = readDockOrientation
         dragEnabled = defaults.object(forKey: "windows.drag") as? Bool ?? true
         restoreOnDrag = defaults.object(forKey: "windows.unsnap") as? Bool ?? true
+        let avoid = defaults.object(forKey: FullScreenPreference.avoid) as? NSNumber
+        avoidStageManager = avoid.map { CFGetTypeID($0) == CFBooleanGetTypeID() && $0.boolValue } ?? false
+        let side = defaults.object(forKey: FullScreenPreference.side) as? String
+        stageManagerSide = side.flatMap(StageManagerSide.init(rawValue:)) ?? .auto
+        avoidanceWidth = Self.savedStageManagerWidth(in: defaults)
         ignored = defaults.dictionary(forKey: "windows.ignored") as? [String: String] ?? [:]
         // 复用同一个窗口对象时不能沿用上次关闭前的位置，也不能因还原记录长期持有已关窗口。
         closedWindows = NotificationCenter.default.publisher(for: NSWindow.willCloseNotification).sink { [weak self] note in
             guard let self, let window = note.object as? NSWindow, originals[.local(window)] != nil else { return }
             forget(.local(window))
         }
+    }
+
+    func resetFullScreenPreferences() {
+        avoidStageManager = false
+        stageManagerSide = .auto
+        stageManagerWidth = FullScreenPreference.defaultWidth
+    }
+
+    private static func savedStageManagerWidth(in defaults: UserDefaults) -> Int {
+        guard let value = defaults.object(forKey: FullScreenPreference.width) as? NSNumber,
+              CFGetTypeID(value) == CFNumberGetTypeID(),
+              !CFNumberIsFloatType(value as CFNumber) else { return FullScreenPreference.defaultWidth }
+        let upper = FullScreenPreference.widthRange.upperBound
+        if value.compare(NSNumber(value: upper)) == .orderedDescending { return upper }
+        return clampedStageManagerWidth(value.intValue)
+    }
+
+    private static func clampedStageManagerWidth(_ width: Int) -> Int {
+        min(FullScreenPreference.widthRange.upperBound, max(FullScreenPreference.widthRange.lowerBound, width))
+    }
+
+    static func resolveStageManagerSide(_ side: StageManagerSide, dockOrientation: String?) -> ResolvedStageManagerSide {
+        switch side {
+        case .auto: return dockOrientation == "left" ? .right : .left
+        case .left: return .left
+        case .right: return .right
+        }
+    }
+
+    static func fullScreenFrame(in area: CGRect, avoiding: Bool, width: Int, side: ResolvedStageManagerSide) -> CGRect? {
+        guard area.size.width > 0, area.size.height > 0, area.isWindowArea else { return nil }
+        guard avoiding, area.width > 1 else { return area }
+        let inset = min(CGFloat(clampedStageManagerWidth(width)), area.width - 1)
+        let x = side == .left ? area.minX + inset : area.minX
+        return CGRect(x: x, y: area.minY, width: area.width - inset, height: area.height)
     }
 
     func ignore(_ app: NSRunningApplication) {
@@ -139,12 +213,27 @@ final class WindowManager: ObservableObject {
     func execute(_ command: WindowCommand, on window: ManagedWindow, screens: [CGRect]) -> WindowCommandIssue? {
         if command.changesDisplay && screens.filter(\.isWindowArea).count < 2 { return .oneScreen }
         if command == .restore && originals[window] == nil { return .noOriginal }
-        guard let frame = window.frame,
-              let target = command.destination(for: frame, screens: screens, original: originals[window]) else {
+        guard let frame = window.frame else { return .noWindow }
+        let validScreens = screens.filter(\.isWindowArea)
+        guard let screenIndex = WindowCommand.screenIndex(for: frame, in: validScreens) else { return .noWindow }
+        let selectedArea = validScreens[screenIndex]
+        var destinationArea: CGRect?
+        if avoidStageManager && command.avoidsStageManager {
+            let orientation = stageManagerSide == .auto ? readDockOrientation() : nil
+            let side = Self.resolveStageManagerSide(stageManagerSide, dockOrientation: orientation)
+            guard let avoided = Self.fullScreenFrame(in: selectedArea, avoiding: true, width: stageManagerWidth, side: side) else {
+                return .noWindow
+            }
+            destinationArea = avoided
+        }
+        guard let target = command.destination(for: frame, screens: validScreens, original: originals[window],
+                                               avoidedArea: destinationArea) else {
             return .noWindow
         }
         let fitted: CGRect
-        if command.changesDisplay && frame.size != target.size && !window.allowsResize,
+        if command == .windowFullScreen {
+            fitted = window.constrained(target, within: [destinationArea ?? selectedArea])
+        } else if command.changesDisplay && frame.size != target.size && !window.allowsResize,
            let index = WindowCommand.screenIndex(for: target, in: screens) {
             // 固定尺寸的窗口可以移动。换屏时沿用其原始大小，尽量保持同一对齐方式。
             fitted = ManagedWindow.align(target, size: frame.size, within: screens[index])
@@ -225,7 +314,8 @@ final class WindowManager: ObservableObject {
             let frame = info?.pid == session.pid ? info?.frame : nil
             session.gesture.update(at: point, windowFrame: frame, displays: WindowCoordinates.displays)
             drag = session
-            if let tile = session.gesture.tile, let edge = session.gesture.edge, let display = session.gesture.display {
+            if let edge = session.gesture.edge, let display = session.gesture.display,
+               let tile = session.gesture.tile(avoidedArea: stageManagerArea(for: edge, area: display.visibleArea)) {
                 if app == .current, let window = NSApp.windows.first(where: { $0.windowNumber == Int(session.number) }) {
                     showPreview(ManagedWindow.local(window).constrained(tile, within: [display.visibleArea]), command: edge)
                 } else { showPreview(tile, command: edge) }
@@ -262,7 +352,11 @@ final class WindowManager: ObservableObject {
         session.gesture.update(at: point, windowFrame: info.frame, displays: WindowCoordinates.displays)
         let gesture = session.gesture
         guard gesture.moved else { return false }
-        let tile = gesture.tile
+        let tile = gesture.edge.flatMap { edge in
+            gesture.display.flatMap { display in
+                gesture.tile(avoidedArea: stageManagerArea(for: edge, area: display.visibleArea))
+            }
+        }
         guard let area = gesture.display?.visibleArea, tile != nil || (restoreOnDrag && !originals.isEmpty) else { return true }
         guard let window = ManagedWindow.focused(in: app), let frame = window.frame, frame.matchesWindowFrame(info.frame) else { return false }
         if case .local(let local) = window, local.windowNumber != Int(session.number) { return true }
@@ -291,6 +385,13 @@ final class WindowManager: ObservableObject {
                 self.preview?.show(command, in: WindowCoordinates.flip(tile).insetBy(dx: 6, dy: 6))
             }
         }
+    }
+
+    private func stageManagerArea(for command: WindowCommand, area: CGRect) -> CGRect? {
+        guard avoidStageManager && command.avoidsStageManager else { return nil }
+        let orientation = stageManagerSide == .auto ? readDockOrientation() : nil
+        let side = Self.resolveStageManagerSide(stageManagerSide, dockOrientation: orientation)
+        return Self.fullScreenFrame(in: area, avoiding: true, width: stageManagerWidth, side: side)
     }
 
     private func hidePreview() {

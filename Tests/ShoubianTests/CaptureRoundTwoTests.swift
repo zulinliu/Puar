@@ -387,7 +387,7 @@ final class CaptureRoundTwoTests: XCTestCase {
         let opacity = try XCTUnwrap(menu.item(withTitle: "更多操作")?.submenu?.item(withTitle: "不透明度")?.submenu)
         opacity.performActionForItem(at: opacity.indexOfItem(withTitle: "25%"))
         XCTAssertEqual(picture.alphaValue, 0.25); XCTAssertEqual(pin.screen?.frame, screen.frame)
-        menu.performActionForItem(at: menu.indexOfItem(withTitle: "关闭贴图")); XCTAssertFalse(pin.isVisible)
+        menu.performActionForItem(at: menu.indexOfItem(withTitle: "关闭贴图（Esc）")); XCTAssertFalse(pin.isVisible)
         try record("选区按钮建立副屏贴图，25% 后关闭")
         let (_, third) = try openSelector()
         try drag(third, from: CGPoint(x: 30, y: 45), to: CGPoint(x: 390, y: 233))

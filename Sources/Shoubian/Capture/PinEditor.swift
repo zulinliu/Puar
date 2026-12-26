@@ -1,8 +1,43 @@
 import AppKit
 
 @MainActor
+final class PinEditorPanel: NSPanel {
+    var onEscape: (() -> Bool)?
+
+    private static func isPlainEscape(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown, event.keyCode == 53 else { return false }
+        return event.modifierFlags.intersection([.control, .option, .command, .shift]).isEmpty
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        if NSApp.currentEvent?.type == .keyDown, NSApp.currentEvent?.isARepeat == true { return }
+        if onEscape?() != true { super.cancelOperation(sender) }
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if Self.isPlainEscape(event) {
+            if attachedSheet != nil { return false }
+            if let text = firstResponder as? NSTextView, text.hasMarkedText() { return false }
+            if event.isARepeat { return true }
+            return onEscape?() == true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if Self.isPlainEscape(event) {
+            if attachedSheet != nil { super.keyDown(with: event); return }
+            if let text = firstResponder as? NSTextView, text.hasMarkedText() { super.keyDown(with: event); return }
+            if !event.isARepeat { _ = onEscape?() }
+            return
+        }
+        super.keyDown(with: event)
+    }
+}
+
+@MainActor
 final class PinEditor: NSObject, NSWindowDelegate {
-    let window: NSPanel
+    let window: PinEditorPanel
     let canvas: MarkCanvas
     var hasPendingChanges: Bool { canvas.hasPendingChanges }
     private var completion: ((CGImage?) -> Void)?
@@ -19,9 +54,10 @@ final class PinEditor: NSObject, NSWindowDelegate {
         let height = min(max(size.height + 120, 300), max(160, safe.height - 40))
         toolbarWidth = min(568, width - 12)
         let content = CGRect(x: safe.midX - width / 2, y: safe.midY - height / 2, width: width, height: height)
-        window = NSPanel(contentRect: content, styleMask: [.titled, .closable, .resizable],
-                         backing: .buffered, defer: false)
+        window = PinEditorPanel(contentRect: content, styleMask: [.titled, .closable, .resizable],
+                                backing: .buffered, defer: false)
         super.init()
+        window.onEscape = { [weak self] in self?.handleEscape() ?? false }
         window.title = "贴图标注"
         window.isReleasedWhenClosed = false
         window.hidesOnDeactivate = false
@@ -40,7 +76,6 @@ final class PinEditor: NSObject, NSWindowDelegate {
         for case let button as RegionToolButton in toolbar.subviews {
             switch button.item {
             case .finishAnnotation: button.keyEquivalent = "\r"
-            case .cancel: button.keyEquivalent = "\u{1b}"
             case .undo: button.keyEquivalent = "z"; button.keyEquivalentModifierMask = .command
             case .redo: button.keyEquivalent = "z"; button.keyEquivalentModifierMask = [.command, .shift]
             default: break
@@ -56,6 +91,27 @@ final class PinEditor: NSObject, NSWindowDelegate {
         window.makeKeyAndOrderFront(nil)
     }
     func cancel() { window.close() }
+    @discardableResult
+    func handleEscape() -> Bool {
+        // 1. 编辑面板已有 sheet 时交还 sheet 处理。
+        if window.attachedSheet != nil { return false }
+        // 2. 输入法候选组合中交还文本系统，禁止进入关闭路径。
+        if let text = window.firstResponder as? NSTextView, text.hasMarkedText() { return false }
+        // 3. 文字编辑中先完成文字并把焦点交回画布。
+        if canvas.isEditingText {
+            canvas.finishText()
+            window.makeFirstResponder(canvas)
+            return true
+        }
+        // 4. 自动打码进行中优先取消打码任务。
+        if canvas.isRedacting {
+            canvas.cancelRedaction()
+            return true
+        }
+        // 5. 其余情况检查未保存改动后再决定直接关闭或弹出确认。
+        confirmDiscard { [weak self] in self?.cancel() }
+        return true
+    }
     func confirmDiscard(_ discard: @escaping () -> Void) {
         guard window.attachedSheet == nil else { return }
         canvas.finishText()

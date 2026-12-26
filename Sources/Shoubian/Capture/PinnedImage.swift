@@ -265,7 +265,7 @@ final class PinnedImage: NSObject, NSWindowDelegate, Identifiable, NSMenuItemVal
         let opacity = submenu("不透明度", in: more)
         for percent in [100, 75, 50, 25] { add("\(percent)%", #selector(setOpacity(_:)), tag: percent, in: opacity) }
         menu.addItem(.separator())
-        add("关闭贴图", #selector(requestClose), key: "w", mods: .command)
+        add("关闭贴图（Esc）", #selector(requestClose), key: "w", mods: .command)
         add("关闭全部贴图…", #selector(closePins), key: "w", mods: [.command, .shift])
         add("隐藏全部贴图", #selector(toggleHiddenPins))
         return menu

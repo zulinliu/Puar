@@ -86,17 +86,17 @@ package enum FinderMenu {
         if preferences.sendToPhone, !selection.isContainer {
             add("快传到手机", "iphone.radiowaves.left.and.right", .perform(.sendToPhone), to: menu)
         }
-        if preferences.openWith {
-            func addApp(_ app: FinderApplication, to parent: NSMenu) {
-                let entry = item("用 \(app.name) 打开", .perform(.openApplication(app.id)))
-                if let url = app.url {
-                    let icon = NSWorkspace.shared.icon(forFile: url.path)
-                    icon.size = NSSize(width: 16, height: 16)
-                    entry.image = icon
-                }
-                parent.addItem(entry)
+        func addApp(_ app: FinderApplication, to parent: NSMenu) {
+            let entry = item("用 \(app.name) 打开", .perform(.openApplication(app.id)))
+            if let url = app.url {
+                let icon = NSWorkspace.shared.icon(forFile: url.path)
+                icon.size = NSSize(width: 16, height: 16)
+                entry.image = icon
             }
-            for app in preferences.applications where app.pinned { addApp(app, to: menu) }
+            parent.addItem(entry)
+        }
+        for app in preferences.applications where app.pinned { addApp(app, to: menu) }
+        if preferences.openWith {
             let other = preferences.applications.filter { !$0.pinned }
             if other.isEmpty {
                 add("指定软件打开…", "macwindow", .perform(.chooseApplication), to: menu)

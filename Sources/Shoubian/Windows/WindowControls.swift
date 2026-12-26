@@ -27,10 +27,48 @@ struct WindowWorkspaceView: View {
     }
 }
 
+extension StageManagerSide {
+    var settingsTitle: String {
+        switch self {
+        case .auto: "自动"
+        case .left: "左侧"
+        case .right: "右侧"
+        }
+    }
+}
+
+enum StageManagerWidthInput {
+    static let range = 80...360
+
+    static func parse(_ draft: String) -> Int? {
+        let normalized = draft.folding(options: .widthInsensitive, locale: nil)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalized.isEmpty, let value = Int(normalized) else { return nil }
+        return min(range.upperBound, max(range.lowerBound, value))
+    }
+
+    static func commit(_ draft: String, current: Int) -> Int {
+        parse(draft) ?? min(range.upperBound, max(range.lowerBound, current))
+    }
+}
+
+extension ToolAction {
+    var recommendedChord: KeyChord? {
+        self == .window(.windowFullScreen) ? WindowCommand.windowFullScreen.chord : nil
+    }
+}
+
 struct WindowOptions: View {
     @ObservedObject var manager: WindowManager
     @State private var runningApps: [NSRunningApplication] = []
     @State private var trusted = AXIsProcessTrusted()
+    @State private var widthText: String
+    @FocusState private var widthFocused: Bool
+
+    init(manager: WindowManager) {
+        self.manager = manager
+        _widthText = State(initialValue: String(manager.stageManagerWidth))
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -40,11 +78,87 @@ struct WindowOptions: View {
                                      actionTitle: "打开系统设置…", action: PermissionState.openAccessibilitySettings)
             }
             options
+            fullScreenOptions
         }
-        .onAppear { trusted = AXIsProcessTrusted() }
+        .onAppear {
+            trusted = AXIsProcessTrusted()
+            widthText = String(manager.stageManagerWidth)
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             trusted = AXIsProcessTrusted()
         }
+        .onChange(of: manager.stageManagerWidth) { _, newValue in
+            if !widthFocused { widthText = String(newValue) }
+        }
+        .onChange(of: manager.avoidStageManager) { _, enabled in
+            if !enabled {
+                commitWidth()
+                widthFocused = false
+            }
+        }
+        .onChange(of: widthFocused) { _, focused in
+            if !focused { commitWidth() }
+        }
+    }
+
+    private var fullScreenOptions: some View {
+        let avoiding = manager.avoidStageManager
+        let stepperBinding = Binding<Int>(
+            get: { manager.stageManagerWidth },
+            set: { newValue in
+                manager.stageManagerWidth = newValue
+                widthText = String(manager.stageManagerWidth)
+            }
+        )
+        return PreferenceCard("台前调度避让") {
+            PreferenceSwitch(title: "避开台前调度区域", enabled: $manager.avoidStageManager)
+            PreferenceRule()
+            PreferenceRow("台前调度位置") {
+                HandworkSegmentedPicker(
+                    options: [StageManagerSide.auto, .left, .right].map { .init(value: $0, title: $0.settingsTitle) },
+                    selection: $manager.stageManagerSide,
+                    title: "台前调度位置"
+                )
+                .frame(width: 168)
+            }
+            .foregroundStyle(avoiding ? HandworkStyle.textPrimary : HandworkStyle.textTertiary)
+            .opacity(avoiding ? 1 : 0.72)
+            .disabled(!avoiding)
+            PreferenceRule()
+            PreferenceRow("避让宽度") {
+                HStack(spacing: 6) {
+                    TextField("避让宽度", text: $widthText)
+                        .multilineTextAlignment(.trailing)
+                        .monospacedDigit()
+                        .focused($widthFocused)
+                        .onSubmit(commitWidth)
+                        .modifier(PreferenceInputStyle())
+                        .frame(width: 66)
+                        .accessibilityLabel("避让宽度")
+                        .accessibilityValue("\(manager.stageManagerWidth) pt")
+                        .accessibilityHint("范围 80 至 360 逻辑点，按回车生效")
+                    Stepper("避让宽度", value: stepperBinding, in: StageManagerWidthInput.range, step: 1)
+                        .labelsHidden()
+                        .controlSize(.small)
+                        .accessibilityLabel("调整避让宽度")
+                    Text("pt")
+                        .font(HandworkStyle.bodyFont)
+                        .foregroundStyle(avoiding ? HandworkStyle.textSecondary : HandworkStyle.textTertiary)
+                }
+                .fixedSize(horizontal: true, vertical: false)
+            }
+            .foregroundStyle(avoiding ? HandworkStyle.textPrimary : HandworkStyle.textTertiary)
+            .opacity(avoiding ? 1 : 0.6)
+            .disabled(!avoiding)
+        }
+    }
+
+    private func commitWidth() {
+        let resolved = StageManagerWidthInput.commit(widthText, current: manager.stageManagerWidth)
+        if manager.stageManagerWidth != resolved {
+            manager.stageManagerWidth = resolved
+        }
+        widthText = String(manager.stageManagerWidth)
     }
 
     private var options: some View {
@@ -198,6 +312,11 @@ private struct WindowLayoutTile: View {
         let shape = HandworkStyle.shape(compact ? HandworkStyle.Radius.button : HandworkStyle.Radius.field)
         let active = (hovered || focused) && issue == nil
         let title = WorkspaceCommand.tool(.window(command)).title
+        let recommendedHint = (!compact && chord == nil)
+            ? ToolAction.window(command).recommendedChord.map { "推荐 \($0.display)" }
+            : nil
+        let shortcutHelp = recommendedHint.map { "设置「\(title)」的快捷键（\($0)）" } ?? "设置「\(title)」的快捷键"
+        let emptyValue = recommendedHint.map { "未设置快捷键（\($0)）" } ?? "未设置快捷键"
         Button(action: action) {
             VStack(spacing: compact ? 3 : 5) {
                 WindowLayoutGlyph(command: command).frame(width: compact ? 30 : 40, height: compact ? 18 : 24)
@@ -235,10 +354,10 @@ private struct WindowLayoutTile: View {
         }
         .buttonStyle(.plain).onHover { hovered = $0 }
         .focusEffectDisabled()
-        .help(issue?.rawValue ?? error ?? (compact ? title : "设置「\(title)」的快捷键"))
+        .help(issue?.rawValue ?? error ?? (compact ? title : shortcutHelp))
         .accessibilityLabel(command.title)
-        .accessibilityValue(issue?.rawValue ?? error ?? chord?.display ?? (compact ? "" : "未设置快捷键"))
-        .accessibilityHint(compact ? title : "设置「\(title)」的快捷键")
+        .accessibilityValue(issue?.rawValue ?? error ?? chord?.display ?? (compact ? "" : emptyValue))
+        .accessibilityHint(compact ? title : shortcutHelp)
     }
 }
 
@@ -359,6 +478,12 @@ private struct WindowLayoutGlyph: View {
                 let window = screen.insetBy(dx: screen.width * 0.22, dy: screen.height * 0.21)
                 if let destination = command.destination(for: window, screens: [screen], original: nil) {
                     pane(destination, active: true)
+                    if command == .windowFullScreen {
+                        let inner = destination.insetBy(dx: max(line, destination.height * 0.18),
+                                                        dy: max(line, destination.height * 0.18))
+                        context.stroke(Path(roundedRect: inner, cornerRadius: max(1, radius * 0.55)),
+                                       with: .color(HandworkStyle.onAccent.opacity(0.76)), lineWidth: line)
+                    }
                 }
             }
         }

@@ -63,6 +63,9 @@ final class WorkspaceNavigationTests: XCTestCase {
         XCTAssertEqual(PreferencePage.matching("系统 日志").first, .data)
         XCTAssertEqual(PreferencePage.matching("快捷键").first, .shortcuts)
         XCTAssertEqual(PreferencePage.matching("麦克风").first, .permissions)
+        XCTAssertEqual(PreferencePage.matching("截图").first, .capture)
+        XCTAssertTrue(PreferencePage.matching("矩形").contains(.capture))
+        XCTAssertTrue(PreferencePage.matching("标注").contains(.capture))
     }
 
     func testDeepLinksRespectDisabledModulesAndLoadOnlyRequestedContents() throws {
@@ -106,6 +109,8 @@ final class WorkspaceNavigationTests: XCTestCase {
         XCTAssertEqual(search.ranked(layouts) { $0.rank(in: search) }, [.tool(.window(.topLeft))])
         XCTAssertEqual(Set(layouts.map(\.title)).count, layouts.count)
         XCTAssertEqual(WorkspaceCommand.settingsPages.count, PreferencePage.allCases.count)
+        XCTAssertTrue(CommandSearch("窗口全屏").ranked(layouts) { $0.rank(in: CommandSearch("窗口全屏")) }.first == .tool(.window(.windowFullScreen)))
+        XCTAssertTrue(CommandSearch("⌃⌥空格").ranked(layouts) { $0.rank(in: CommandSearch("⌃⌥空格")) }.contains(.tool(.window(.windowFullScreen))))
     }
 
     func testPermissionGuideOnlyVisitsOutstandingPermissionsAndMatchesMicrophoneState() {

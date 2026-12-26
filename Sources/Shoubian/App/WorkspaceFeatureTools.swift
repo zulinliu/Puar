@@ -50,6 +50,9 @@ struct WorkspaceCapture: View {
                 }
                 .clipShape(HandworkStyle.shape(HandworkStyle.Radius.card))
             }
+            PreferenceCard {
+                CaptureDefaultBoxRow()
+            }
             HandworkCard(padding: 0) {
                 VStack(spacing: 0) {
                     HandworkSectionHeader(title: "屏幕贴图", count: collection.pins.count).padding(14)

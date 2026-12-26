@@ -126,10 +126,41 @@ final class FinderSettingsModel: ObservableObject {
     }
 }
 
+enum FinderOpenWithBanner: Equatable {
+    case disabled
+
+    var message: String {
+        switch self {
+        case .disabled: "已关闭『指定软件打开』菜单，已固定常用软件仍在一级菜单可用"
+        }
+    }
+
+    var actionTitle: String {
+        switch self {
+        case .disabled: "开启"
+        }
+    }
+
+    static func resolve(for preferences: FinderPreferences) -> Self? {
+        guard preferences.enabled else { return nil }
+        return preferences.openWith ? nil : .disabled
+    }
+
+    func restore(_ preferences: inout FinderPreferences) {
+        switch self {
+        case .disabled: preferences.openWith = true
+        }
+    }
+}
+
 struct FinderSettings: View {
     @Environment(\.finderSettingsSource) private var source
     @StateObject private var model = FinderSettingsModel()
-    @State private var tab = "右键菜单"
+    @State private var tab: String
+
+    init(initialTab: String = "右键菜单") {
+        _tab = State(initialValue: initialTab)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -171,7 +202,12 @@ struct FinderSettings: View {
                 PreferenceRule()
                 PreferenceSwitch(title: "复制文件名", icon: "doc.on.doc", enabled: model.flag(\.copyNames))
                 PreferenceRule()
-                PreferenceSwitch(title: "指定软件打开", icon: "macwindow", enabled: model.flag(\.openWith))
+                PreferenceSwitch(
+                    title: "指定软件打开",
+                    detail: "关闭时仅隐藏「指定软件打开」子菜单，已固定常用软件仍在一级菜单可用",
+                    icon: "macwindow",
+                    enabled: model.flag(\.openWith)
+                )
                 PreferenceRule()
                 PreferenceSwitch(title: "新建文件", icon: "document.badge.plus", enabled: model.flag(\.newFile))
                 PreferenceRule()
@@ -204,9 +240,9 @@ struct FinderSettings: View {
     }
 
     @ViewBuilder private var appList: some View {
-        if model.preferences.enabled && !model.preferences.openWith {
-            HandworkStatusBanner(tone: .neutral, message: "指定软件打开已关闭", actionTitle: "开启") {
-                model.change { $0.openWith = true }
+        if let banner = FinderOpenWithBanner.resolve(for: model.preferences) {
+            HandworkStatusBanner(tone: .neutral, message: banner.message, actionTitle: banner.actionTitle) {
+                model.change { banner.restore(&$0) }
             }
         }
         if let removed = model.removed {

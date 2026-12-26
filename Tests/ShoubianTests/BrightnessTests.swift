@@ -302,7 +302,7 @@ final class BrightnessTests: XCTestCase {
 
     @MainActor func testSoftwareOnlyDisplayReachesZeroAndClearsShadeOnDisconnect() throws {
         _ = NSApplication.shared
-        let frame = CGRect(x: -100_000, y: -100_000, width: 40, height: 40)
+        let frame = CGRect(x: -100_200, y: -100_000, width: 40, height: 40)
         let row = BrightnessRow(
             id: 302,
             uuid: nil,
