@@ -150,6 +150,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
     let modules = ["快捷剪贴板","截图与贴图","本机翻译","待办与笔记","录屏与录音","网络代理","窗口管理","显示器亮度","局域网快传", ToolAction.cleanMode.module]
 
+    func observeCleanModeIssues(present: @escaping @MainActor (CleanModeIssue) -> Void) {
+        cleanMode.onIssue = { [weak self] issue in
+            present(issue)
+            self?.settingMessage = CleanModeIssuePrompt.make(for: issue).title
+        }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         if let id = Bundle.main.bundleIdentifier, NSRunningApplication.runningApplications(withBundleIdentifier:id).contains(where: {
             $0.processIdentifier != ProcessInfo.processInfo.processIdentifier && !$0.isTerminated && $0.launchDate ?? Date() < (NSRunningApplication.current.launchDate ?? Date())
@@ -165,10 +172,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                                "logDir": AppLog.defaultUserLogDirectory.path])
         disabled = Set(prefs.stringArray(forKey:"modules.disabled") ?? [])
         cleanMode.setEnabled(enabled(.cleanMode))
-        cleanMode.onIssue = { [weak self] issue in
-            CleanModePresentation.present(issue)
-            self?.settingMessage = issue == .accessibilityRequired ? "清洁模式需要辅助功能权限" : "清洁模式已退出"
-        }
+        observeCleanModeIssues(present: CleanModePresentation.present)
         appearance = prefs.string(forKey:"appearance") ?? "跟随系统"; applyAppearance()
         menuTitle = prefs.bool(forKey:"menu.title")
         let item = NSStatusBar.system.statusItem(withLength:NSStatusItem.variableLength)

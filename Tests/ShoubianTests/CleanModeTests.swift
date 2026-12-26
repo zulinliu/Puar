@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import Shoubian
 
@@ -21,6 +22,25 @@ import XCTest
             if fails { throw CleanModeIssue.overlayUnavailable }
         }
         func closeAll() { closes += 1 }
+    }
+    private final class Panel: CapturePanel {
+        private(set) var orderCount = 0
+        private var shown = false
+        override var isVisible: Bool { shown }
+
+        static func make(frame: CGRect) -> Panel {
+            let panel = Panel(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: true)
+            panel.isReleasedWhenClosed = false
+            panel.contentView = NSView(frame: CGRect(origin: .zero, size: frame.size))
+            return panel
+        }
+
+        override func orderFrontRegardless() { orderCount += 1; shown = true }
+        override func orderOut(_ sender: Any?) { shown = false }
+    }
+    private final class HUD: NSView {
+        private(set) var superviewChanges = 0
+        override func viewDidMoveToSuperview() { superviewChanges += 1 }
     }
 
     func testRejectedAuthorizationHasNoSideEffects() {
@@ -84,6 +104,139 @@ import XCTest
         mode.tick()
         XCTAssertEqual(mode.escapeCount, 0)
         mode.stop()
+    }
+
+    func testTicksKeepHUDMountedAndRestartCreatesNewHUD() async throws {
+        let frame = CGRect(x: 0, y: 0, width: 800, height: 600)
+        var panels = [Panel]()
+        var hudCreations = 0
+        var unlock: (@MainActor () -> Void)?
+        let overlay = CleanModeOverlay(screens: { [(id: CGDirectDisplayID(1), frame: frame)] }, makePanel: { frame in
+            let panel = Panel.make(frame: frame)
+            panels.append(panel)
+            return panel
+        }, makeHUD: { _, action in
+            hudCreations += 1
+            unlock = action
+            return HUD()
+        })
+        let mode = CleanMode(tap: Tap(), overlays: overlay, trusted: { true })
+        defer { mode.shutdown() }
+
+        mode.start()
+        for _ in 0..<4 { await Task.yield() }
+        XCTAssertEqual(mode.phase, .locked)
+        let firstPanel = try XCTUnwrap(panels.first)
+        let firstHUD = try XCTUnwrap(firstPanel.contentView?.subviews.first as? HUD)
+        let superviewChanges = firstHUD.superviewChanges
+        for _ in 0..<3 { mode.tick() }
+        XCTAssertEqual(hudCreations, 1)
+        XCTAssertTrue(firstPanel.contentView?.subviews.first === firstHUD)
+        XCTAssertEqual(firstHUD.superviewChanges, superviewChanges)
+        XCTAssertEqual(firstPanel.orderCount, 1)
+
+        let firstUnlock = try XCTUnwrap(unlock)
+        firstUnlock()
+        XCTAssertEqual(mode.phase, .idle)
+        XCTAssertNil(firstPanel.contentView)
+        XCTAssertNil(firstHUD.superview)
+
+        mode.start()
+        for _ in 0..<4 { await Task.yield() }
+        firstUnlock()
+        XCTAssertEqual(mode.phase, .locked)
+        XCTAssertEqual(hudCreations, 2)
+        XCTAssertEqual(panels.count, 2)
+        let nextHUD = try XCTUnwrap(panels.last?.contentView?.subviews.first as? HUD)
+        XCTAssertFalse(nextHUD === firstHUD)
+    }
+
+    func testScreenChangesResizeAndMoveTheExistingHUD() async throws {
+        let firstFrame = CGRect(x: 0, y: 0, width: 800, height: 600)
+        let secondFrame = CGRect(x: -640, y: 0, width: 640, height: 480)
+        let resizedFrame = CGRect(x: -640, y: 0, width: 640, height: 540)
+        var screens: [(CGDirectDisplayID?, CGRect)] = [(1, firstFrame)]
+        var panels = [Panel]()
+        let overlay = CleanModeOverlay(screens: { screens }, makePanel: { frame in
+            let panel = Panel.make(frame: frame)
+            panels.append(panel)
+            return panel
+        }, makeHUD: { _, _ in HUD() })
+        let mode = CleanMode(tap: Tap(), overlays: overlay, trusted: { true })
+        defer { mode.shutdown() }
+
+        mode.start()
+        for _ in 0..<4 { await Task.yield() }
+        let firstPanel = try XCTUnwrap(panels.first)
+        let hud = try XCTUnwrap(firstPanel.contentView?.subviews.first)
+
+        screens = [(2, secondFrame), (1, firstFrame)]
+        NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        XCTAssertEqual(panels.count, 2)
+        let secondPanel = try XCTUnwrap(panels.last)
+        XCTAssertTrue(secondPanel.contentView?.subviews.first === hud)
+        XCTAssertEqual(hud.frame, secondPanel.contentView?.bounds)
+        XCTAssertEqual(firstPanel.contentView?.subviews.count, 0)
+
+        screens = [(2, resizedFrame)]
+        mode.tick()
+        XCTAssertEqual(mode.phase, .locked)
+        XCTAssertEqual(panels.count, 2)
+        XCTAssertEqual(secondPanel.frame, resizedFrame)
+        XCTAssertTrue(secondPanel.contentView?.subviews.first === hud)
+        XCTAssertEqual(hud.frame, secondPanel.contentView?.bounds)
+        XCTAssertNil(firstPanel.contentView)
+        XCTAssertFalse(firstPanel.isVisible)
+    }
+
+    func testScreenSyncFailureClosesExistingAndPartiallyPreparedPanels() async throws {
+        let frame = CGRect(x: 0, y: 0, width: 800, height: 600)
+        var screens: [(CGDirectDisplayID?, CGRect)] = [(1, frame)]
+        var panels = [Panel]()
+        let overlay = CleanModeOverlay(screens: { screens }, makePanel: { frame in
+            let panel = Panel.make(frame: frame)
+            panels.append(panel)
+            if panels.count == 3 { panel.contentView = nil }
+            return panel
+        }, makeHUD: { _, _ in HUD() })
+        let tap = Tap()
+        let mode = CleanMode(tap: tap, overlays: overlay, trusted: { true })
+        defer { mode.shutdown() }
+        var issues = [CleanModeIssue]()
+        mode.onIssue = { issues.append($0) }
+        mode.start()
+        for _ in 0..<4 { await Task.yield() }
+        XCTAssertEqual(mode.phase, .locked)
+        let hud = try XCTUnwrap(panels.first?.contentView?.subviews.first)
+
+        screens = [(2, frame), (3, frame), (1, frame)]
+        mode.tick()
+        XCTAssertEqual(mode.phase, .idle)
+        XCTAssertEqual(issues, [.overlayUnavailable])
+        XCTAssertFalse(tap.isEnabled)
+        XCTAssertEqual(panels.count, 3)
+        XCTAssertTrue(panels.allSatisfy { !$0.isVisible && $0.contentView == nil })
+        XCTAssertNil(hud.superview)
+    }
+
+    func testIssueCallbackSetsSettingsMessageForEveryIssue() {
+        let mode = CleanMode(tap: Tap(), overlays: Overlay())
+        let app = AppDelegate(cleanMode: mode)
+        defer { app.shortcuts.shutdown() }
+        app.observeCleanModeIssues(present: { _ in })
+
+        let messages: [(CleanModeIssue, String)] = [
+            (.accessibilityRequired, "清洁模式需要辅助功能权限"),
+            (.permissionRevoked, "清洁模式需要辅助功能权限"),
+            (.tapUnavailable, "无法启动清洁模式"),
+            (.overlayUnavailable, "无法启动清洁模式"),
+            (.tapLost, "清洁模式已退出"),
+        ]
+        for (issue, message) in messages {
+            app.settingMessage = ""
+            mode.onIssue?(issue)
+            XCTAssertEqual(app.settingMessage, message, "(issue)")
+        }
     }
 
     func testInterruptAndButtonUnlockAreIdempotent() async {
