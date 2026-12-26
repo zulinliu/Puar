@@ -104,7 +104,8 @@ enum MenuBarIcon {
 
     @MainActor
     static func update(_ button: NSStatusBarButton, recording: Bool, paused: Bool, label: String, showsName: Bool,
-                       relayRates: MenuBarRates? = nil) {
+                       relayRates: MenuBarRates? = nil, keepAwakeMode: KeepAwakeMode? = nil) {
+        let awakeHint = keepAwakeMode.map { $0 == .system ? "阻止休眠 · 仅系统" : "阻止休眠 · 屏幕常亮" }
         let value: String?
         if recording {
             button.image = paused ? Self.paused : running
@@ -113,18 +114,18 @@ enum MenuBarIcon {
             let title = time ?? label
             button.title = " " + title
             button.imagePosition = .imageLeading
-            value = label
+            value = [label, awakeHint].compactMap { $0 }.joined(separator: " · ")
         } else if let relayRates {
             button.image = image(for: relayRates, showsName: showsName)
             button.title = ""
             button.imagePosition = .imageOnly
-            value = "↑ \(relayRates.upload)  ↓ \(relayRates.download)"
+            value = ["↑ \(relayRates.upload)  ↓ \(relayRates.download)", awakeHint].compactMap { $0 }.joined(separator: " · ")
         } else {
             button.image = paper
             button.font = .menuBarFont(ofSize: 0)
             button.title = showsName ? " " + PuarBrand.name : ""
             button.imagePosition = showsName ? .imageLeading : .imageOnly
-            value = nil
+            value = awakeHint
         }
         button.toolTip = value.map { "\(PuarBrand.name) · \($0)" } ?? PuarBrand.name
         button.setAccessibilityLabel(PuarBrand.name)

@@ -337,6 +337,7 @@ enum AppLog {
     /// 注册未捕获异常监听，确保崩溃前尽量留下堆栈记录。
     static func installCrashHandlers() {
         NSSetUncaughtExceptionHandler { exception in
+            CleanModeEmergencyRelease.shared.release()
             let stack = exception.callStackSymbols.prefix(24).joined(separator: " | ")
             AppLog.error("Crash", "捕获未处理异常",
                          metadata: ["name": exception.name.rawValue,

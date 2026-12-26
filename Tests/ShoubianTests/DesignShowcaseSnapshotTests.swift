@@ -20,7 +20,7 @@ final class DesignShowcaseSnapshotTests: XCTestCase {
         ("general", "通用"), ("shortcuts", "快捷键"), ("modules", "模块"),
         ("permissions", "权限"), ("clipboard", "剪贴板"), ("translation", "翻译"),
         ("routing", "智能路由"), ("ai", "AI 服务"), ("finder", "右键助手"),
-        ("windows", "窗口管理"), ("capture", "截图"), ("data", "数据"), ("about", "关于")
+        ("windows", "窗口管理"), ("capture", "截图"), ("cleanMode", "清洁模式"), ("keepAwake", "阻止休眠"), ("data", "数据"), ("about", "关于")
     ]
 
     private enum Theme: String, CaseIterable {

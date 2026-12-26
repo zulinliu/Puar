@@ -150,7 +150,7 @@ struct PermissionSettings: View {
                 }
                 .disabled(requestingMicrophone)
                 PreferenceRule()
-                row("辅助功能", icon: "hand.raised", grant: state.accessibilityGrant, purpose: "划词翻译、排列窗口、定位插入点和直接粘贴") {
+                row("辅助功能", icon: "hand.raised", grant: state.accessibilityGrant, purpose: "清洁模式、划词翻译、排列窗口、定位插入点和直接粘贴") {
                     requestedAccessibility = true
                     PermissionState.openAccessibilitySettings()
                 }

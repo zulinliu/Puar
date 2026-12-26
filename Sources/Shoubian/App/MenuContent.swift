@@ -70,7 +70,7 @@ struct MenuContent: View {
 
     private let toolboxActions: [ToolAction] = [
         .capture, .clipboard, .selectionTranslation, .regionTranslation, .regionOCR,
-        .recording, .audioRecording, .translate, .pins, .todo, .notes, .transfer
+        .recording, .audioRecording, .translate, .pins, .todo, .notes, .transfer, .cleanMode, .keepAwake
     ]
     private var searching: Bool { model.editing == "搜索" }
     private var hasTasks: Bool { app.enabled(.todo) }
@@ -246,7 +246,7 @@ struct MenuContent: View {
     }
 
     @ViewBuilder private var toolsView: some View {
-        let tools = toolboxActions.filter { $0 != .transfer && app.enabled($0) }
+        let tools = toolboxActions.filter { $0 != .transfer && $0 != .keepAwake && app.enabled($0) }
         let hasWindows = app.enabled(.window(.left))
         if !tools.isEmpty || hasWindows {
             VStack(spacing: 0) {
@@ -288,6 +288,12 @@ struct MenuContent: View {
                 .modifier(MenuCard(fill: hovered ? HandworkStyle.softAccent : HandworkStyle.surface))
             }
         }
+        if app.enabled(.keepAwake) {
+            MenuKeepAwakeRow(keepAwake: app.keepAwake, shortcut: keys.workspaceShortcut(for: .keepAwake),
+                             error: keys.errors[.keepAwake], resized: model.resizeToContent) {
+                invoke(.keepAwake)
+            }
+        }
         if app.enabled(.proxy) {
             MenuHoverButton { model.begin("网络代理") } label: { hovered in
                 HStack(spacing: 7) {
@@ -306,7 +312,7 @@ struct MenuContent: View {
                 .modifier(MenuCard(fill: hovered ? HandworkStyle.softAccent : HandworkStyle.surface))
             }.accessibilityLabel("网络代理").help("代理状态与控制")
         }
-        if tools.isEmpty && !hasWindows && !app.enabled(.brightness) && !app.enabled(.proxy) && !app.enabled(.transfer) {
+        if tools.isEmpty && !hasWindows && !app.enabled(.brightness) && !app.enabled(.proxy) && !app.enabled(.transfer) && !app.enabled(.keepAwake) {
             HandworkEmptyState(symbol: "square.grid.2x2", title: "暂无已启用的工具", actionTitle: "管理模块") {
                 model.close(restore: false)
                 app.showSettings(page: "模块")
@@ -330,17 +336,24 @@ struct MenuContent: View {
 
     private func toolCell(_ tool: ToolAction, selected: Bool = false) -> some View {
         let proxy = tool == .proxy ? ProxyActivity(app) : nil
+        let awakeState = tool == .keepAwake ? app.keepAwake.state : nil
+        let statusLabel = proxy?.label ?? awakeState.map(KeepAwakePresentation.compactSummary(for:))
         let title = searching ? WorkspaceCommand.tool(tool).title : tool.title
         return MenuHoverButton { invoke(tool) } label: { hovered in
             toolRow(title, symbol: tool.symbol, hovered: hovered, selected: selected) {
-                if let proxy { proxy.dot }
+                if let proxy {
+                    proxy.dot
+                } else if let awakeState, awakeState.phase != .idle {
+                    Circle().fill(awakeState.phase == .stopping ? HandworkStyle.warningInk : HandworkStyle.inkAccent)
+                        .frame(width: 6, height: 6).accessibilityHidden(true)
+                }
                 shortcutBadge(for: tool)
             }
         }
-        .accessibilityLabel(title).accessibilityValue(proxy?.label ?? "")
+        .accessibilityLabel(title).accessibilityValue(statusLabel ?? "")
         .accessibilityAddTraits(selected ? [.isSelected] : [])
         .accessibilityHint(keys.errors[tool] ?? keys.workspaceShortcut(for: tool) ?? "")
-        .help(toolHelp(tool, status: proxy?.label))
+        .help(toolHelp(tool, status: statusLabel))
     }
 
     private func toolRow<Trailing: View>(_ title: String, symbol: String, hovered: Bool, selected: Bool = false,
@@ -913,6 +926,72 @@ private struct MenuTodoRow: View {
             Button("查看详情", action: onOpen)
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered)
+    }
+}
+
+private struct MenuKeepAwakeRow: View {
+    @ObservedObject var keepAwake: KeepAwake
+    let shortcut: String?
+    let error: String?
+    let resized: () -> Void
+    let action: () -> Void
+
+    var body: some View {
+        let state = keepAwake.state
+        let active = state.phase == .active
+        let stopping = state.phase == .stopping
+        let status = KeepAwakePresentation.timingLabel(for: state)
+        let toggleLabel = KeepAwakePresentation.toggleAccessibilityLabel(for: state)
+        let summary = KeepAwakePresentation.statusSummary(for: state)
+        return MenuHoverButton(action: action) { hovered in
+            HStack(spacing: 8) {
+                Image(systemName: active ? "cup.and.saucer.fill" : ToolAction.keepAwake.symbol)
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(stopping ? HandworkStyle.warningInk : (active || hovered ? HandworkStyle.inkAccent : HandworkStyle.textSecondary))
+                    .frame(width: 16)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(spacing: 5) {
+                        Text("阻止休眠").font(.system(size: 12.5, weight: .medium)).lineLimit(1).fixedSize()
+                        if let shortcut {
+                            HandworkKeycap(text: shortcut)
+                        } else if error != nil {
+                            Image(systemName: "exclamationmark.circle").font(.caption).foregroundStyle(.orange)
+                        }
+                    }
+                    Text(verbatim: stopping ? "正在关闭" : state.mode.title)
+                        .font(HandworkStyle.micro)
+                        .foregroundStyle(stopping ? HandworkStyle.warningInk : HandworkStyle.textSecondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                Text(verbatim: status)
+                    .font(HandworkStyle.caption.monospacedDigit())
+                    .foregroundStyle(active ? HandworkStyle.inkAccent : (stopping ? HandworkStyle.warningInk : HandworkStyle.textSecondary))
+                    .lineLimit(1)
+                    .fixedSize()
+                Capsule()
+                    .fill(active ? HandworkStyle.accent : (stopping ? HandworkStyle.warningSoft : HandworkStyle.surfaceElevated))
+                    .frame(width: 28, height: 16)
+                    .overlay {
+                        Capsule().strokeBorder(active ? HandworkStyle.accent.opacity(0.45) : HandworkStyle.strokeStrong, lineWidth: 0.5)
+                    }
+                    .overlay(alignment: active ? .trailing : .leading) {
+                        Circle().fill(active ? .white : HandworkStyle.textSecondary)
+                            .frame(width: 12, height: 12)
+                            .padding(.horizontal, 2)
+                    }
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 11).padding(.vertical, 7).frame(minHeight: 34)
+            .modifier(MenuCard(fill: hovered ? HandworkStyle.softAccent : HandworkStyle.surface))
+        }
+        .disabled(stopping)
+        .accessibilityLabel(toggleLabel)
+        .accessibilityValue(summary)
+        .accessibilityHint(error ?? shortcut ?? "")
+        .help(["阻止休眠", summary, shortcut, error].compactMap { $0 }.joined(separator: "  "))
+        .onChange(of: state.phase) { resized() }
     }
 }
 
