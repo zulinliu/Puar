@@ -12,6 +12,9 @@ struct WorkspaceHome: View {
                 VStack(alignment: .leading, spacing: 15) {
                     featuredTools(width: geometry.size.width, compact: geometry.size.height < 445)
                     HomeQuickTools(app: app, pins: app.capture.pins)
+                    if app.enabled(.keepAwake) {
+                        HomeKeepAwakeRow(app: app, keepAwake: app.keepAwake)
+                    }
                     if app.enabled(.transfer), app.transferActive, let controller = app.existingTransfer {
                         Button { app.showWorkspace(.transfer) } label: {
                             TransferConnectionLabel(model: controller)
@@ -244,6 +247,86 @@ private struct HomeQuickButton: View {
         .buttonStyle(HomeRowButtonStyle())
         .accessibilityLabel(displayTitle).accessibilityValue(status?.label ?? "")
         .help([command.title, status?.label].compactMap { $0 }.joined(separator: " · "))
+    }
+}
+
+private struct HomeKeepAwakeRow: View {
+    @ObservedObject var app: AppDelegate
+    @ObservedObject var keepAwake: KeepAwake
+
+    var body: some View {
+        let state = keepAwake.state
+        let badge = KeepAwakePresentation.badge(for: state)
+        let active = state.phase == .active
+        let stopping = state.phase == .stopping
+        let iconTone: HandworkTone = active ? .accent : (stopping ? .warning : .neutral)
+        return HandworkCard(padding: 0) {
+            HStack(spacing: 10) {
+                Image(systemName: active ? "cup.and.saucer.fill" : ToolAction.keepAwake.symbol)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(iconTone.ink)
+                    .frame(width: 30, height: 30)
+                    .background(iconTone.fill, in: HandworkStyle.shape(HandworkStyle.Radius.button))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text("阻止休眠")
+                            .font(HandworkStyle.rowTitle)
+                            .foregroundStyle(HandworkStyle.textPrimary)
+                            .lineLimit(1)
+                        HandworkBadge(text: badge.text, tone: badge.tone, dot: true)
+                            .fixedSize()
+                    }
+                    Text(verbatim: state.phase == .idle ? state.mode.title : KeepAwakePresentation.statusSummary(for: state))
+                        .font(HandworkStyle.caption.monospacedDigit())
+                        .foregroundStyle(active ? HandworkStyle.inkAccent : HandworkStyle.textSecondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 6)
+                if active {
+                    Button(KeepAwakePresentation.toggleTitle(for: state)) {
+                        app.invoke(.keepAwake)
+                    }
+                    .buttonStyle(HandworkSecondaryButtonStyle())
+                    .controlSize(.small)
+                    .fixedSize()
+                    .accessibilityLabel(KeepAwakePresentation.toggleAccessibilityLabel(for: state))
+                    .accessibilityValue(KeepAwakePresentation.statusSummary(for: state))
+                    .accessibilityIdentifier("workspace.home.keepAwake.toggle")
+                } else {
+                    Button(KeepAwakePresentation.toggleTitle(for: state)) {
+                        app.invoke(.keepAwake)
+                    }
+                    .buttonStyle(HandworkPrimaryButtonStyle())
+                    .controlSize(.small)
+                    .disabled(stopping)
+                    .fixedSize()
+                    .accessibilityLabel(KeepAwakePresentation.toggleAccessibilityLabel(for: state))
+                    .accessibilityValue(KeepAwakePresentation.statusSummary(for: state))
+                    .accessibilityIdentifier("workspace.home.keepAwake.toggle")
+                }
+
+                Button {
+                    app.navigate(to: .keepAwake)
+                } label: {
+                    HStack(spacing: 3) {
+                        Text("详情")
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9.5, weight: .semibold))
+                    }
+                }
+                .buttonStyle(HandworkSecondaryButtonStyle())
+                .controlSize(.small)
+                .fixedSize()
+                .accessibilityLabel("打开阻止休眠详情")
+                .accessibilityIdentifier("workspace.home.keepAwake.detail")
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("阻止休眠")
+        .accessibilityIdentifier("workspace.home.keepAwake")
     }
 }
 

@@ -6,7 +6,7 @@ enum WorkspaceCommand: Hashable, Identifiable {
     var id: Self { self }
 
     static let paletteActions: [Self] = [.tool(.capture), .tool(.regionOCR), .tool(.regionTranslation), .tool(.clipboard),
-                                          .tool(.recording), .tool(.audioRecording), .tool(.cleanMode), .settings]
+                                          .tool(.recording), .tool(.audioRecording), .tool(.cleanMode), .tool(.keepAwake), .settings]
     static let quickTools: [Self] = [.tool(.recording), .tool(.audioRecording), .tool(.pins),
                                       .page(.brightness), .page(.windows), .page(.proxy), .page(.transfer), .tool(.cleanMode)]
     static let settingsPages = PreferencePage.allCases.map { Self.settingsPage($0.rawValue) }
@@ -35,6 +35,7 @@ enum WorkspaceCommand: Hashable, Identifiable {
             default: layout.title
             }
         case .tool(.cleanMode): "开始清洁模式"
+        case .tool(.keepAwake): "切换阻止休眠"
         case .tool(let action): action.title
         case .create(let kind): kind == .note ? "写笔记" : "新建待办"
         case .page(let page): page.rawValue
@@ -90,6 +91,7 @@ enum WorkspaceCommand: Hashable, Identifiable {
         case .page(.brightness), .tool(.brightness): title + " 调节亮度 屏幕亮度 brightness"
         case .page(.transfer), .tool(.transfer): title + " 手机快传 传文件 局域网 扫码 视频 图片 下载目录 transfer drop"
         case .page(.cleanMode), .tool(.cleanMode): "清洁模式 开始清洁 锁定键盘 键盘 擦屏 清洁 clean mode"
+        case .page(.keepAwake), .tool(.keepAwake): "阻止休眠 切换阻止休眠 防休眠 休眠 常亮 唤醒 咖啡因 keep awake"
         default: title
         }
     }
