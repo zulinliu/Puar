@@ -4,7 +4,7 @@ import SwiftUI
 enum WorkspacePage: String, CaseIterable, Identifiable {
     case home = "工作台", capture = "截图与贴图", translation = "翻译", recording = "录屏与录音"
     case clipboard = "剪贴板", organizer = "待办与笔记", windows = "窗口管理"
-    case brightness = "显示器亮度", proxy = "网络代理", transfer = "局域网快传", cleanMode = "清洁模式"
+    case brightness = "显示器亮度", proxy = "网络代理", transfer = "局域网快传", cleanMode = "清洁模式", keepAwake = "阻止休眠"
     var id: Self { self }
 
     var shortcutKey: String {
@@ -23,7 +23,7 @@ enum WorkspacePage: String, CaseIterable, Identifiable {
         case .home: .overview
         case .capture, .translation, .recording: .creation
         case .clipboard, .organizer: .organization
-        case .windows, .brightness, .proxy, .transfer, .cleanMode: .system
+        case .windows, .brightness, .proxy, .transfer, .cleanMode, .keepAwake: .system
         }
     }
 
@@ -40,6 +40,7 @@ enum WorkspacePage: String, CaseIterable, Identifiable {
         case .proxy: .proxy
         case .transfer: .transfer
         case .cleanMode: .cleanMode
+        case .keepAwake: .keepAwake
         }
     }
 
@@ -56,6 +57,7 @@ enum WorkspacePage: String, CaseIterable, Identifiable {
         case .proxy: "network"
         case .transfer: "iphone.radiowaves.left.and.right"
         case .cleanMode: "keyboard"
+        case .keepAwake: "cup.and.saucer"
         }
     }
 
@@ -72,6 +74,7 @@ enum WorkspacePage: String, CaseIterable, Identifiable {
         case .proxy: "管理连接、节点与订阅"
         case .transfer: "手机扫码或局域网发现，高速传文件到下载目录"
         case .cleanMode: "锁定键盘并遮住屏幕，清洁时仍可使用鼠标和触控板"
+        case .keepAwake: "让后台任务持续运行"
         }
     }
 }
@@ -193,6 +196,7 @@ struct WorkspaceView: View {
         case .proxy: WorkspaceProxy(model: app.workspaceRelay)
         case .transfer: WorkspaceTransfer(model: app.workspaceTransfer)
         case .cleanMode: CleanModePresentation.workspace(app: app)
+        case .keepAwake: KeepAwakePresentation.workspace(app: app)
         }
     }
 }

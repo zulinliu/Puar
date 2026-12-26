@@ -13,11 +13,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var ignoresFrontApp = false
     let organizer: OrganizerController
     let cleanMode: CleanMode
+    let keepAwake: KeepAwake
+    private var keepAwakeSubscription: AnyCancellable?
 
-    init(organizer: OrganizerController? = nil, cleanMode: CleanMode? = nil) {
+    init(organizer: OrganizerController? = nil, cleanMode: CleanMode? = nil, keepAwake: KeepAwake? = nil) {
         self.organizer = organizer ?? OrganizerController()
         self.cleanMode = cleanMode ?? CleanMode()
+        self.keepAwake = keepAwake ?? KeepAwake()
         super.init()
+        keepAwakeSubscription = self.keepAwake.$state.sink { [weak self] _ in self?.refreshItem() }
     }
     private var brightnessController: DisplayBrightness?
     var brightness: DisplayBrightness {
@@ -117,6 +121,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let label: String
         let showsName: Bool
         let relayRates: MenuBarRates?
+        let keepAwakeMode: KeepAwakeMode?
     }
     private var lastStatusSnapshot: StatusItemSnapshot?
     private var relayRates: MenuBarRates?
@@ -148,7 +153,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             syncSelectionTranslationIcon()
         }
     }
-    let modules = ["快捷剪贴板","截图与贴图","本机翻译","待办与笔记","录屏与录音","网络代理","窗口管理","显示器亮度","局域网快传", ToolAction.cleanMode.module]
+    let modules = ["快捷剪贴板","截图与贴图","本机翻译","待办与笔记","录屏与录音","网络代理","窗口管理","显示器亮度","局域网快传", ToolAction.cleanMode.module, ToolAction.keepAwake.module]
 
     func observeCleanModeIssues(present: @escaping @MainActor (CleanModeIssue) -> Void) {
         cleanMode.onIssue = { [weak self] issue in
@@ -173,6 +178,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         disabled = Set(prefs.stringArray(forKey:"modules.disabled") ?? [])
         cleanMode.setEnabled(enabled(.cleanMode))
         observeCleanModeIssues(present: CleanModePresentation.present)
+        keepAwake.setEnabled(enabled(.keepAwake))
+        keepAwake.onIssue = { [weak self] issue in
+            KeepAwakePresentation.present(issue)
+            self?.settingMessage = KeepAwakePresentation.message(for: issue)
+        }
         appearance = prefs.string(forKey:"appearance") ?? "跟随系统"; applyAppearance()
         menuTitle = prefs.bool(forKey:"menu.title")
         let item = NSStatusBar.system.statusItem(withLength:NSStatusItem.variableLength)
@@ -207,6 +217,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         center.addObserver(self, selector: #selector(systemDidWake), name: NSWorkspace.didWakeNotification, object: nil)
         center.addObserver(self, selector: #selector(screensDidSleep), name: NSWorkspace.screensDidSleepNotification, object: nil)
         center.addObserver(self, selector: #selector(screensDidWake), name: NSWorkspace.screensDidWakeNotification, object: nil)
+        windowObservers.append(NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
+                                                                       object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.keepAwake.reconcile() }
+        })
         observeWindowVisibilityForDock()
         networkObserver.onPathChanged = { [weak self] _, _ in
             Task { @MainActor [weak self] in self?.existingTransfer?.networkPathChanged() }
@@ -349,6 +363,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func enabled(_ a: ToolAction) -> Bool { !disabled.contains(a.module) }
     func hotKeyEnabled(_ action: ToolAction) -> Bool {
         if action == .cleanMode { return enabled(action) && cleanMode.phase == .idle }
+        if action == .keepAwake { return enabled(action) }
         if case .window = action, ignoresFrontApp { return false }
         return enabled(action)
     }
@@ -367,20 +382,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc func retryBindings() { shortcuts.sync(hotKeyEnabled) }
     @objc private func systemWillSleep(_ note: Notification) {
         AppLog.info("System", "系统进入休眠", metadata: ["relayActive": String(relayActive)])
+        keepAwake.tick()
         existingTransfer?.setDiscoveryPaused(true)
     }
     @objc private func systemDidWake(_ note: Notification) {
         AppLog.info("System", "系统已唤醒", metadata: ["relayActive": String(relayActive)])
         mouseScroll.refresh(rebuild: true)
+        keepAwake.reconcile()
         existingTransfer?.setDiscoveryPaused(false)
         existingTransfer?.refreshNetwork()
     }
     @objc private func screensDidSleep(_ note: Notification) {
         AppLog.debug("System", "显示器已休眠")
+        keepAwake.tick()
         existingTransfer?.setDiscoveryPaused(true)
     }
     @objc private func screensDidWake(_ note: Notification) {
         AppLog.debug("System", "显示器已唤醒")
+        keepAwake.reconcile()
         existingTransfer?.setDiscoveryPaused(false)
     }
     func invoke(_ action: ToolAction) {
@@ -405,6 +424,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case .transfer:
             showWorkspace(.transfer)
         case .cleanMode: cleanMode.start()
+        case .keepAwake: keepAwake.toggle()
         }
     }
     func translateSelection(in application: NSRunningApplication?) {
@@ -434,6 +454,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if !on, name == "网络代理", relay?.active == true || relay?.starting == true { settingMessage = "请先断开代理连接。"; return }
         if on { disabled.remove(name) } else { disabled.insert(name) }
         if name == ToolAction.cleanMode.module { cleanMode.setEnabled(on) }
+        if name == ToolAction.keepAwake.module { keepAwake.setEnabled(on) }
         prefs.set(disabled.sorted(),forKey:"modules.disabled")
         if !on && name == ToolAction.brightness.module {
             brightnessController?.stop()
@@ -504,12 +525,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         guard let button = status?.button else { return }
         let rates = menuRelaySpeed && relayActive ? relayRates : nil
         let snapshot = StatusItemSnapshot(recording: recordActive, paused: recordPaused,
-                                          label: recordLabel, showsName: menuTitle, relayRates: rates)
+                                          label: recordLabel, showsName: menuTitle, relayRates: rates,
+                                          keepAwakeMode: keepAwake.state.phase == .active ? keepAwake.state.mode : nil)
         guard snapshot != lastStatusSnapshot else { return }
         lastStatusSnapshot = snapshot
         MenuBarIcon.update(button, recording: recordActive, paused: recordPaused,
                            label: recordLabel, showsName: menuTitle,
-                           relayRates: rates)
+                           relayRates: rates, keepAwakeMode: keepAwake.state.phase == .active ? keepAwake.state.mode : nil)
     }
     func applyAppearance() {
         NSApp.appearance = appearance == "跟随系统" ? nil : NSAppearance(named:appearance == "深色" ? .darkAqua : .aqua)
@@ -802,6 +824,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         ask.addButton(withTitle:"取消"); ask.addButton(withTitle:"恢复默认")
         guard ask.runModal() == .alertSecondButtonReturn else { return }
         cleanMode.stop()
+        keepAwake.reset()
         appearance = "跟随系统"; applyAppearance(); menuTitle = false
         hideDockOnMinimize = false
         selectionTranslationIcon = false
@@ -904,6 +927,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         return .terminateNow
     }
     func applicationWillTerminate(_ notification: Notification) {
+        keepAwake.shutdown()
         cleanMode.shutdown()
         AppLog.info("App", "应用即将退出", metadata: ["relayActive": String(relayActive)], sync: true)
         networkObserver.stop()
