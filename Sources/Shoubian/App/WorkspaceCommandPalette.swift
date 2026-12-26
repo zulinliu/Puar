@@ -6,9 +6,9 @@ enum WorkspaceCommand: Hashable, Identifiable {
     var id: Self { self }
 
     static let paletteActions: [Self] = [.tool(.capture), .tool(.regionOCR), .tool(.regionTranslation), .tool(.clipboard),
-                                          .tool(.recording), .tool(.audioRecording), .settings]
+                                          .tool(.recording), .tool(.audioRecording), .tool(.cleanMode), .settings]
     static let quickTools: [Self] = [.tool(.recording), .tool(.audioRecording), .tool(.pins),
-                                      .page(.brightness), .page(.windows), .page(.proxy), .page(.transfer)]
+                                      .page(.brightness), .page(.windows), .page(.proxy), .page(.transfer), .tool(.cleanMode)]
     static let settingsPages = PreferencePage.allCases.map { Self.settingsPage($0.rawValue) }
     static let destinations = WorkspaceDestination.allCases.map(Self.destination)
     private static let windowLayouts = WindowCommand.allCases.map { Self.tool(.window($0)) }
@@ -34,6 +34,7 @@ enum WorkspaceCommand: Hashable, Identifiable {
             case .topLeft, .topRight, .bottomLeft, .bottomRight: layout.title + "四分屏"
             default: layout.title
             }
+        case .tool(.cleanMode): "开始清洁模式"
         case .tool(let action): action.title
         case .create(let kind): kind == .note ? "写笔记" : "新建待办"
         case .page(let page): page.rawValue
@@ -88,6 +89,7 @@ enum WorkspaceCommand: Hashable, Identifiable {
         case .page(.clipboard): title + " 历史记录 常用片段 剪贴板资料库"
         case .page(.brightness), .tool(.brightness): title + " 调节亮度 屏幕亮度 brightness"
         case .page(.transfer), .tool(.transfer): title + " 手机快传 传文件 局域网 扫码 视频 图片 下载目录 transfer drop"
+        case .page(.cleanMode), .tool(.cleanMode): "清洁模式 开始清洁 锁定键盘 键盘 擦屏 清洁 clean mode"
         default: title
         }
     }

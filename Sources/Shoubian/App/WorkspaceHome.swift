@@ -215,6 +215,11 @@ private struct HomeQuickButton: View {
     let status: HomeToolStatus?
     let run: () -> Void
 
+    private var displayTitle: String {
+        if case .tool(.cleanMode) = command { return ToolAction.cleanMode.title }
+        return command.title
+    }
+
     var body: some View {
         Button(action: run) {
             VStack(spacing: 5) {
@@ -231,13 +236,13 @@ private struct HomeQuickButton: View {
                         }
                     }
                 }.frame(height: 21).accessibilityHidden(true)
-                Text(command.title).font(.system(size: 11.5, weight: .medium))
+                Text(displayTitle).font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(HandworkStyle.textPrimary).lineLimit(1)
             }.foregroundStyle(HandworkStyle.inkAccent)
                 .frame(maxWidth: .infinity, minHeight: 54).contentShape(Rectangle())
         }
         .buttonStyle(HomeRowButtonStyle())
-        .accessibilityLabel(command.title).accessibilityValue(status?.label ?? "")
+        .accessibilityLabel(displayTitle).accessibilityValue(status?.label ?? "")
         .help([command.title, status?.label].compactMap { $0 }.joined(separator: " · "))
     }
 }

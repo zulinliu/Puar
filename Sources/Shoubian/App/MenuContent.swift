@@ -70,7 +70,7 @@ struct MenuContent: View {
 
     private let toolboxActions: [ToolAction] = [
         .capture, .clipboard, .selectionTranslation, .regionTranslation, .regionOCR,
-        .recording, .audioRecording, .translate, .pins, .todo, .notes, .transfer
+        .recording, .audioRecording, .translate, .pins, .todo, .notes, .transfer, .cleanMode
     ]
     private var searching: Bool { model.editing == "搜索" }
     private var hasTasks: Bool { app.enabled(.todo) }
