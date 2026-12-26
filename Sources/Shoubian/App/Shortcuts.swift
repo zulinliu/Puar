@@ -2,9 +2,9 @@ import AppKit
 import Carbon
 
 enum ToolAction: Hashable, CaseIterable, Identifiable {
-    case menu, clipboard, capture, regionTranslation, regionOCR, translate, pins, todo, notes, recording, audioRecording, proxy, brightness, transfer
+    case menu, clipboard, capture, regionTranslation, regionOCR, translate, pins, todo, notes, recording, audioRecording, proxy, brightness, transfer, cleanMode
     case selectionTranslation, window(WindowCommand)
-    static let tools: [Self] = [.menu, .clipboard, .capture, .regionTranslation, .regionOCR, .selectionTranslation, .translate, .pins, .todo, .notes, .recording, .audioRecording, .proxy, .brightness, .transfer]
+    static let tools: [Self] = [.menu, .clipboard, .capture, .regionTranslation, .regionOCR, .selectionTranslation, .translate, .pins, .todo, .notes, .recording, .audioRecording, .proxy, .brightness, .transfer, .cleanMode]
     static let allCases = tools + WindowCommand.allCases.map(Self.window)
     var rawValue: String {
         switch self {
@@ -23,6 +23,7 @@ enum ToolAction: Hashable, CaseIterable, Identifiable {
         case .brightness: return "brightness"
         case .proxy: return "proxy"
         case .transfer: return "transfer"
+        case .cleanMode: return "cleanMode"
         case .window(let command): return "window." + command.rawValue
         }
     }
@@ -31,6 +32,7 @@ enum ToolAction: Hashable, CaseIterable, Identifiable {
         switch self {
         case .brightness: return "显示器亮度"
         case .window(let command): return command.title
+        case .cleanMode: return "清洁模式"
         case .regionOCR: return "截图取字"
         case .selectionTranslation: return "划词翻译"
         case .menu: return "打开 Puar"; case .clipboard: return "快捷剪贴板"; case .capture: return "区域截图"
@@ -47,13 +49,14 @@ enum ToolAction: Hashable, CaseIterable, Identifiable {
         case .selectionTranslation: return "text.cursor"
         case .regionOCR: return "text.viewfinder"
         case .translate: return "character.book.closed"; case .pins: return "pin"
-        case .todo: return "checklist"; case .notes: return "note.text"; case .recording: return "video"; case .audioRecording: return "waveform"; case .proxy: return "network"; case .transfer: return "iphone.radiowaves.left.and.right"
+        case .todo: return "checklist"; case .notes: return "note.text"; case .recording: return "video"; case .audioRecording: return "waveform"; case .proxy: return "network"; case .transfer: return "iphone.radiowaves.left.and.right"; case .cleanMode: return "keyboard"
         }
     }
     var module: String {
         switch self {
         case .brightness: return "显示器亮度"
         case .window: return "窗口管理"
+        case .cleanMode: return "清洁模式"
         case .menu: return "通用"; case .clipboard: return "快捷剪贴板"
         case .capture, .regionOCR, .pins: return "截图与贴图"
         case .regionTranslation, .selectionTranslation, .translate: return "本机翻译"; case .todo,.notes: return "待办与笔记"; case .recording,.audioRecording: return "录屏与录音"; case .proxy: return "网络代理"; case .transfer: return "局域网快传"

@@ -12,9 +12,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     let mouseScroll = MouseScrollReverser()
     private var ignoresFrontApp = false
     let organizer: OrganizerController
+    let cleanMode: CleanMode
 
-    init(organizer: OrganizerController? = nil) {
+    init(organizer: OrganizerController? = nil, cleanMode: CleanMode? = nil) {
         self.organizer = organizer ?? OrganizerController()
+        self.cleanMode = cleanMode ?? CleanMode()
         super.init()
     }
     private var brightnessController: DisplayBrightness?
@@ -146,7 +148,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             syncSelectionTranslationIcon()
         }
     }
-    let modules = ["快捷剪贴板","截图与贴图","本机翻译","待办与笔记","录屏与录音","网络代理","窗口管理","显示器亮度","局域网快传"]
+    let modules = ["快捷剪贴板","截图与贴图","本机翻译","待办与笔记","录屏与录音","网络代理","窗口管理","显示器亮度","局域网快传", ToolAction.cleanMode.module]
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if let id = Bundle.main.bundleIdentifier, NSRunningApplication.runningApplications(withBundleIdentifier:id).contains(where: {
@@ -162,6 +164,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                                "bundle": Bundle.main.bundlePath,
                                "logDir": AppLog.defaultUserLogDirectory.path])
         disabled = Set(prefs.stringArray(forKey:"modules.disabled") ?? [])
+        cleanMode.setEnabled(enabled(.cleanMode))
+        cleanMode.onIssue = { [weak self] issue in
+            CleanModePresentation.present(issue)
+            self?.settingMessage = issue == .accessibilityRequired ? "清洁模式需要辅助功能权限" : "清洁模式已退出"
+        }
         appearance = prefs.string(forKey:"appearance") ?? "跟随系统"; applyAppearance()
         menuTitle = prefs.bool(forKey:"menu.title")
         let item = NSStatusBar.system.statusItem(withLength:NSStatusItem.variableLength)
@@ -337,6 +344,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
     func enabled(_ a: ToolAction) -> Bool { !disabled.contains(a.module) }
     func hotKeyEnabled(_ action: ToolAction) -> Bool {
+        if action == .cleanMode { return enabled(action) && cleanMode.phase == .idle }
         if case .window = action, ignoresFrontApp { return false }
         return enabled(action)
     }
@@ -392,6 +400,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             showWorkspace(.proxy)
         case .transfer:
             showWorkspace(.transfer)
+        case .cleanMode: cleanMode.start()
         }
     }
     func translateSelection(in application: NSRunningApplication?) {
@@ -420,6 +429,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if !on, name == "录屏与录音", usedRecorder && !recorder.canDisable { settingMessage = "请先结束录制或完成保存操作。"; return }
         if !on, name == "网络代理", relay?.active == true || relay?.starting == true { settingMessage = "请先断开代理连接。"; return }
         if on { disabled.remove(name) } else { disabled.insert(name) }
+        if name == ToolAction.cleanMode.module { cleanMode.setEnabled(on) }
         prefs.set(disabled.sorted(),forKey:"modules.disabled")
         if !on && name == ToolAction.brightness.module {
             brightnessController?.stop()
@@ -787,6 +797,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         ask.informativeText = "恢复外观、模块与快捷键，关闭剪贴板采集和直接粘贴。保留已有资料、历史保留期限、容量和排除应用。"
         ask.addButton(withTitle:"取消"); ask.addButton(withTitle:"恢复默认")
         guard ask.runModal() == .alertSecondButtonReturn else { return }
+        cleanMode.stop()
         appearance = "跟随系统"; applyAppearance(); menuTitle = false
         hideDockOnMinimize = false
         selectionTranslationIcon = false
@@ -858,6 +869,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        cleanMode.stop()
         if quitPending { return .terminateLater }
         let updater = AppUpdater.shared
         guard confirmReadyToTerminate() else {
@@ -888,6 +900,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         return .terminateNow
     }
     func applicationWillTerminate(_ notification: Notification) {
+        cleanMode.shutdown()
         AppLog.info("App", "应用即将退出", metadata: ["relayActive": String(relayActive)], sync: true)
         networkObserver.stop()
         NSWorkspace.shared.notificationCenter.removeObserver(self)
