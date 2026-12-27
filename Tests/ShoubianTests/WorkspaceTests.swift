@@ -19,7 +19,10 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertTrue(desk.save(DeskItem(kind: .todo, title: "给访谈录音添加笔记")))
         let note = DeskItem(kind: .note, title: "周一的工作清单", body: "把需要的工具留在手边。")
         XCTAssertTrue(desk.save(note))
-        let app = AppDelegate(organizer: desk)
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let app = AppDelegate(organizer: desk, micPin: MicPin(defaults: defaults))
         defer { app.workspaceWindow?.close(); app.settingsWindow?.close(); app.shortcuts.shutdown() }
         app.showWorkspace()
         let window = try XCTUnwrap(app.workspaceWindow)
@@ -29,11 +32,17 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertTrue(window.isVisible)
         XCTAssertEqual(app.workspacePage, .home)
         XCTAssertEqual(Set(WorkspacePage.allCases.compactMap { $0.action?.module }), Set(app.modules))
+        XCTAssertEqual(app.modules.filter { $0 == "定音" }, ["定音"])
+        XCTAssertEqual(WorkspacePage.micPin.action, .micPin)
+        XCTAssertEqual(WorkspacePage.micPin.shortcutKey, "")
         for (name, appearance) in [("workspace-light", NSAppearance.Name.aqua), ("workspace-dark", .darkAqua)] {
             window.appearance = NSAppearance(named: appearance)
             try await snapshot(content, name)
         }
         window.appearance = NSAppearance(named: .aqua)
+        app.invoke(.micPin)
+        XCTAssertEqual(app.workspacePage, .micPin)
+        XCTAssertTrue(window === app.workspaceWindow)
         app.openOrganizer("笔记", selection: note.id)
         try await snapshot(content, "workspace-notes")
         XCTAssertTrue(window === app.workspaceWindow)

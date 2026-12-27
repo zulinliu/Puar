@@ -3,9 +3,11 @@ import Carbon
 
 enum ToolAction: Hashable, CaseIterable, Identifiable {
     case menu, clipboard, capture, regionTranslation, regionOCR, translate, pins, todo, notes, recording, audioRecording, proxy, brightness, transfer, cleanMode, keepAwake
-    case selectionTranslation, window(WindowCommand)
-    static let tools: [Self] = [.menu, .clipboard, .capture, .regionTranslation, .regionOCR, .selectionTranslation, .translate, .pins, .todo, .notes, .recording, .audioRecording, .proxy, .brightness, .transfer, .cleanMode, .keepAwake]
-    static let allCases = tools + WindowCommand.allCases.map(Self.window)
+    case selectionTranslation, micPin, window(WindowCommand)
+    private static let originalTools: [Self] = [.menu, .clipboard, .capture, .regionTranslation, .regionOCR, .selectionTranslation, .translate, .pins, .todo, .notes, .recording, .audioRecording, .proxy, .brightness, .transfer, .cleanMode, .keepAwake]
+    static let tools = originalTools + [.micPin]
+    // Carbon 按位置分配 ID。定音排在原工具与窗口动作之后，保留已有 ID。
+    static let allCases = originalTools + WindowCommand.allCases.map(Self.window) + [.micPin]
     var rawValue: String {
         switch self {
         case .menu: return "menu"
@@ -25,6 +27,7 @@ enum ToolAction: Hashable, CaseIterable, Identifiable {
         case .transfer: return "transfer"
         case .cleanMode: return "cleanMode"
         case .keepAwake: return "keepAwake"
+        case .micPin: return "micPin"
         case .window(let command): return "window." + command.rawValue
         }
     }
@@ -35,6 +38,7 @@ enum ToolAction: Hashable, CaseIterable, Identifiable {
         case .window(let command): return command.title
         case .cleanMode: return "清洁模式"
         case .keepAwake: return "阻止休眠"
+        case .micPin: return "定音"
         case .regionOCR: return "截图取字"
         case .selectionTranslation: return "划词翻译"
         case .menu: return "打开 Puar"; case .clipboard: return "快捷剪贴板"; case .capture: return "区域截图"
@@ -45,6 +49,7 @@ enum ToolAction: Hashable, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .brightness: return "sun.max"
+        case .micPin: return "mic"
         case .window: return "rectangle.split.2x1"
         case .menu: return "sidebar.left"; case .clipboard: return "list.clipboard"; case .capture: return "viewfinder"
         case .regionTranslation: return "translate"
@@ -60,6 +65,7 @@ enum ToolAction: Hashable, CaseIterable, Identifiable {
         case .window: return "窗口管理"
         case .cleanMode: return "清洁模式"
         case .keepAwake: return "阻止休眠"
+        case .micPin: return "定音"
         case .menu: return "通用"; case .clipboard: return "快捷剪贴板"
         case .capture, .regionOCR, .pins: return "截图与贴图"
         case .regionTranslation, .selectionTranslation, .translate: return "本机翻译"; case .todo,.notes: return "待办与笔记"; case .recording,.audioRecording: return "录屏与录音"; case .proxy: return "网络代理"; case .transfer: return "局域网快传"
@@ -200,7 +206,7 @@ final class Shortcuts: ObservableObject {
         }
     }
     func handle(_ action: ToolAction, isDown: Bool) {
-        if action == .clipboard || action == .recording || action == .audioRecording || action == .keepAwake {
+        if action == .clipboard || action == .recording || action == .audioRecording || action == .keepAwake || action == .micPin {
             if isDown {
                 guard pressedToggleActions.insert(action).inserted else { return }
             } else {
