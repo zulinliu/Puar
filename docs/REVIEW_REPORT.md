@@ -1,66 +1,61 @@
-# T2 #2 阻止休眠与版本升级独立盲审报告
+# v1.9.4（Build 35）定音独立盲审报告
 
-## 评审范围
+## 结论
 
-本报告覆盖 `8ce46ca..HEAD` 全部三个提交，并在完整检出树上核验阻止休眠状态机、快捷键、应用集成、菜单栏提示、首页与工作台入口、设置页、命令面板、版本升级及新增测试。送审树基于 `feat/v1.9.3-clean-awake` @ `8ce46ca`，验收依据为 `docs/changes/002-keep-awake.md` 和 A 档发布红线。
+**PASS。**
 
-盲审未修改业务源码；新增文件为 `Tests/ShoubianTests/KeepAwakeQATests.swift`，用于沉淀两处边界复核：运行中实例同步关闭后拒绝重启，以及断言查询失败后释放持有 ID 且不补建。提交历史中的作者与提交者均统一为指定 GitHub 数字型匿名 `noreply` 身份，未混入其他身份。
+本报告基于完整检出树、`f4ae58f..HEAD` 完整差异和提交历史，在独立 QA 工作区复核定音状态机、系统输入写入、监听生命周期、入口接线、界面文案、快捷键顺位、版本变更和 A 档发布红线。盲审未修改业务源码；新增文件为 `Tests/ShoubianTests/MicPinQATests.swift`，沉淀三项独立边界测试：不合格设备枚举、隔离偏好类型与重置、守卫关闭后的用户输入保护。原始输出按本轮产物目录 `puar-qa-mic-pin/logs/` 保留。
 
 ## 机器校验
 
-| 命令 | 退出码 | 结果 |
-| --- | ---: | --- |
-| `./scripts/validate.sh --scan` | 0 | 文本 2618、二进制仅计数 113、OOXML 3、已有指纹文件 27；零未核准命中，新增 QA 测试纳入扫描。 |
-| `./scripts/validate.sh` | 0 | 初筛、注释检查、构建和快速组通过；快速组执行 19 项，0 失败。 |
-| `swift test --filter KeepAwake` | 0 | 核心控制 8 项、界面 8 项、独立 QA 2 项共 18 项全部通过；零跳过。 |
-| `./scripts/validate.sh --full` | 1 | 无过滤执行 506 项，跳过 37 项，3 处断言失败事件；失败全部落在 2 个既有基线用例。 |
-| `git diff --check 8ce46ca..HEAD` | 0 | 差异无空白错误。 |
-| `git diff --exit-code 8ce46ca..HEAD -- Sources/Shoubian/Proxy Sources/Shoubian/App/Entry.swift script/stage_release.py Sources/Shoubian/CleanMode` | 0 | 受保护路径零改动；`PuarHelper` 源码、分流、权限、协议、安装和打包流程亦无相关差异。 |
+| 命令 | 退出码 | 通过 / 跳过 / 失败 | 结果 |
+| --- | ---: | ---: | --- |
+| `./scripts/validate.sh --scan` | 0 | — / — / 0 | 文本 2627、二进制仅计数 113、OOXML 3、已有指纹文件 27；零未核准命中。 |
+| `./scripts/validate.sh` | 0 | 19 / 0 / 0 | 初筛、双语注释、构建与快速组通过。 |
+| `swift test --filter MicPin` | 0 | 34 / 0 / 0 | 核心 25、界面 6、独立 QA 3；全部通过，零跳过。 |
+| `swift test --filter 'WorkspaceTests|ProxyAndShortcutTests|WindowShortcutTests|WorkspaceNavigationTests|KeepAwakeUITests|DesignShowcaseSnapshotTests'` | 0 | 27 / 1 / 0 | 唯一跳过是 `DesignShowcaseSnapshotTests.testExportDesignShowcase`，原因未设置 `SHOUBIAN_DESIGN_AUDIT_DIR`；另按契约提示需仓外双宽快照复核。 |
+| `./scripts/validate.sh --full` | 1 | 540 / 37 / 2 | 7 次断言失败全部落在两个既有基线用例；无构建失败、无新增失败、无关联用例跳过。 |
+| `git diff --check f4ae58f..HEAD` | 0 | — / — / 0 | 送审差异无空白错误。 |
+| `git diff --check` | 0 | — / — / 0 | 含 QA 报告与新增测试的工作树无空白错误。 |
 
-全量失败逐项对照既有基线：
+`swift test --filter MicPin` 中独立补测为 `MicPinQATests.testUnsafeUIDBlankNamesAndIneligibleDevicesNeverBecomeTargets`、`testSelectionPersistsOnlyTypedContractKeysAndResetClearsThem` 和 `testGuardOffKeepsUserInputAndReenableIgnoresOfflineSubstitute`。三者只使用内存假 HAL 和独立 `UserDefaults` 域，未触碰真实音频设备。
 
-| 位置 | 本次结果 |
-| --- | --- |
-| `RecordingLayoutTests.swift:64` | 同一既有用例的一次窗口编号断言失败，失败形态仍为按钮与浮窗窗口编号相邻差异。 |
-| `Wave4QualityAndIntegrationTests.swift:415`、`:417` | 同一既有用例分别报代码空白缺失与表格文字未显示，位置和原因与基线一致。 |
+### `--full` 与 `f4ae58f` 同环境逐用例对比
 
-未发现新增失败、构建失败或以跳过替代通过。37 项跳过均带明确原因：8 项需要独占桌面或跨进程合成宿主，27 项依赖付费联调、真实代理核心、签名包、特殊看护或性能环境，另有设计审计与窗口验收专项各 1 项。阻止休眠相关用例零跳过。
+| 项目 | `f4ae58f` 基线 | 当前候选 | 对比结论 |
+| --- | ---: | ---: | --- |
+| 用例总数 | 506 | 540 | 新增定音核心、界面和独立 QA 共 34 项。 |
+| 跳过 | 37 | 37 | 跳过清单与原因一一对应，新增 34 项零跳过。 |
+| 失败用例 | 2 | 2 | 均为 `RecordingLayoutTests.testLargeSelectionKeepsStartAndCancelReachableOverFloatingWindows` 与 `Wave4QualityAndIntegrationTests.testReadingViewPreservesCodeWhitespaceAndAlignsMarkdownColumns`。 |
+| 断言失败事件 | 7 | 7 | 位置、触发方式与失败原因逐项相同；无新增用例、行号或原因。 |
 
-## 隔离与版本核验
+既有失败明细：
 
-- `IOKeepAwakeAsserting` 只在主进程内调用 `IOPMAssertionCreateWithName`、`IOPMAssertionRelease` 和 `IOPMAssertionCopyProperties`；断言名称固定为 `Puar Keep Awake`，无任务内容、路径或账户信息。创建成功同时要求 `kIOReturnSuccess` 和非空 ID，释放接受成功或确认不存在。
-- 全仓检索未发现 `pmset -a disablesleep 1` 或其他电源配置写入路径；`PuarHelper` 与代理、TUN 特权通道未接入阻止休眠。差异中不存在代理、入口、发布脚本或清洁模式改动。
-- `Resources/Info.plist` 的 `CFBundleShortVersionString` 为 `1.9.3`，`CFBundleVersion` 为 `34`，均为字符串。发布脚本沿用单点主包 plist，并同步访达扩展两个版本键。全仓未发现新增版本硬编码；旧版本字面量仅出现在基线说明、立项单和契约描述中。
-- 提交作者与提交者均统一为指定匿名身份；工作树提交也保持该身份。
+1. `Tests/ShoubianTests/RecordingLayoutTests.swift:64` 同一用例重复 5 次窗口层级断言失败。基线实际顶层编号 2613、候选 2877，面板自身编号随进程历史窗口总量顺移；按钮坐标仍为 `(908.499999575, 102.49999994166666)` 与 `(927.0, 204.0)`，面板仍为 `(518.0, 66.0, 434.0, 165.0)`。这是既有宿主窗口层级隔离问题，不是定音增量回归。
+2. `Tests/ShoubianTests/Wave4QualityAndIntegrationTests.swift:415` 与 `:417` 同一用例分别报代码空白缺失和表格文字「一左」未显示；两轮文本与原因完全一致。
 
-## 契约与跨文件核验
+## A 档审查与跨文件核验
 
-- **注册与入口**：`.keepAwake` 只追加一次，`ToolAction.tools`、`allCases`、标识、标题、模块名、符号与空默认键符合契约。`AppDelegate` 持有唯一控制器，模块列表、启用守卫、切换调用、模块禁用、恢复默认和退出链路完成接线。工作台页面动作集合仍等于 `app.modules`；快捷键默认键断言和扫描指纹未被改动。
-- **状态机**：两档模式、五档时长、坏偏好回退、重启空闲和选择持久化符合契约。开启失败保持空闲；切模式先建新后释旧，新建失败保旧，旧释放失败撤销新并保留可确认有效的旧会话，双失败转入停止重试。改时长会先结算到期，有限时长从选择时刻重计，持续开启沿用当前 ID；`ContinuousClock` 与向上取整负责倒计时，未按回调次数或日历时间递减。
-- **恢复与停止**：系统/屏幕睡前结算，唤醒和屏幕参数变化复核；失效或查询失败停止并报 `.assertionLost`，不盲目补建。手动关闭、到期、禁用、重置和退出共用停止路径；释放成功才发布空闲，失败保留未结清 ID 并提示。退出路径在其他清理前同步 `shutdown()`，成功释放后禁止重启。热键长按去重、抬起可再切换和注销清按下状态均有覆盖。
-- **UI 与搜索**：菜单栏快照纳入运行模式，提示和辅助功能保留既有录制、速率、品牌优先级。菜单独立一行提供一键开关、模式、状态和剩余时间；首页保留原 8 项并在下方新增独立行；工作台和设置使用深色卡片与胶囊控件；命令面板五组关键词命中，执行项停用时过滤，页面和设置仍可发现。倒计时采用 `m:ss` / `h:mm:ss` 等宽数字，界面未堆砌 IOKit 名称或系统限制说明。
-- **A 档扫描**：敏感信息扫描通过，已有指纹未被放宽或绕过。新增 Swift 注释符合双语注释规则。发布净室所需的仓外受限词表与解包产物仍未随本轮提供，扫描器按既有约定提示另行执行；本报告不将其误判为本增量缺陷。
+- **范围边界**：`Recording/`、`PermissionOnboardingView.swift`、`PuarHelper`、`README.md`、立项单均为零差异；`NSMicrophoneUsageDescription` 仅作为新增契约文档中的范围外名词出现，源权限声明无差异。`Resources/Info.plist` 的 unified zero-context diff 只改 `CFBundleShortVersionString`（`1.9.4`）和 `CFBundleVersion`（`35`）。
+- **快捷键顺位**：`Sources/Shoubian/App/Shortcuts.swift:6-10` 把 17 个旧工具、19 个窗口动作、`.micPin` 固定拼接，`Sources/Shoubian/App/Shortcuts.swift:185-193` 继续按 `allCases` 位置映射 Carbon ID。独立测试确认旧 ID 1–36 不变、定音为 37、注册与分派一一对应。`Sources/Shoubian/App/Shortcuts.swift:208-215` 对定音长按去重并在抬起复位，`Sources/Shoubian/App/Shortcuts.swift:287-291` 主动恢复默认会移除持久记录；默认 `initial` 仍为空。
+- **控制器与并发**：`Sources/Shoubian/MicPin/MicPin.swift:122-135` 只载入有效 UID、名称和布尔开关；`154-178` 的选择与开关联动、`203-219` 的取消/持久化、`221-240` 的代次失效与监听清理符合契约。`242-280` 合并 0.1 秒去抖并保持一轮写入；`287-324` 提供 0.3/1/3 秒监听退避、设备换代重读和重复 UID 拒写；`326-353` 区分刷新、事件和强制复核；`356-420` 实现按有效身份记录的 10 秒滑窗、第 4 次暂停、三写预算、部分失败读回和目标重连恢复；`423-463` 完成 0.1/0.2 秒读回、0.3/1 秒写入退避与取消检查；`466-483` 只发布可信快照，读错时不清空离线目标。退出路径在 `Sources/Shoubian/App/AppDelegate.swift:940` 优先调用 `shutdown()`，唤醒复核、模块启停、重置和入口接线分别见 `391-407`、`410-435`、`453-467`、`828-845`。
+- **HAL 与依赖**：`Package.swift:10-15` 无外部 package 依赖；音频导入限于系统 `CoreAudio` 与 `AudioToolbox`。`Sources/Shoubian/MicPin/CoreAudioMicPinHAL.swift:24-42` 写前复查唯一 UID、最新 ID、可选性与属性可写；`112-143` 成对注册、整对回滚、注销失败保留句柄并阻断重复注册；`159-178` 稳定读取 UID、名称、传输类型、输入通道、存活和可作默认属性，枚举首尾一致性失败即读失败；`198-210` 校验可变 `AudioBufferList` 尺寸并求和多缓冲。回退候选只接受 `kAudioDeviceTransportTypeBuiltIn`，纯输出、HDMI、零输入、失活、不可设默认、空/空白 UID 和重复 UID 均不能成为目标。
+- **输入与隐私**：设备名称经 `Sources/Shoubian/MicPin/MicPinHAL.swift:33-36` 过滤控制字符、空名称回退为产品文案；UID 只用 UTF-8 精确匹配，不进入日志或网络路径。全仓扫描无新增凭据、私钥、邮箱、本机用户路径、内网地址或内网主机；设备名称和 UID 只存在于本地选择、展示与隔离偏好。系统默认输入写入仅发生在 GUI 主进程的属性设置，无录音流、无录音权限请求、无外部依赖。
+- **开源参考**：`docs/changes/003-mic-pin.md:53` 声明借鉴 MIT 项目的标识、事件合并与读回思路并独立实现。`Sources/` 内未发现该项目名称、专有源码、版权头或许可文本；`Package.swift` 未新增第三方依赖，因此无需额外许可文件。
+- **UI 与文案**：`Sources/Shoubian/App/MicPinPresentation.swift:14-130` 的阶段、徽标、离线行、目标/当前标签和辅助功能文案与契约一致；`139-177` 工作台、`280-335` 设置页、`420-556` 设备列表均使用自绘卡片、文字标签、勾标和胶囊控件，无原生灰底默认 `Picker`，无音频协议、错误码或系统限制小字。`Sources/Shoubian/App/MenuContent.swift:71-74`、`248-302`、`1019-1097` 确认菜单唯一入口、独立行、高度响应和状态文案；`Sources/Shoubian/App/WorkspaceHome.swift:14-17`、`327-425` 确认首页独立行和详情；`Sources/Shoubian/App/WorkspaceCommandPalette.swift:10-13`、`80-84`、`120-125`、`150-176` 确认执行项位于设置前、关键词命中、停用只过滤执行项。工作台与设置打开时只调用只读 `refreshDevices()`，无切换副作用。
 
 ## P0 / P1
 
 **P0：0 项。**
 
-以下为 `P1` 改进建议，均不阻断本次增量：
+以下 P1 不阻断本次增量：
 
 | 编号 | 发现 | 建议 |
 | --- | --- | --- |
-| `P1-1` | 切换到持续开启后，计时器仍按约 1 秒重排。它不会延长会话或改变状态，但契约要求清空倒计时器，且该路径增加主循环唤醒。 | 将保活复核计时器与倒计时器分离，持续开启下取消到期调度，仅依赖睡眠唤醒、屏幕变化和用户操作复核。 |
-| `P1-2` | `shutdown()` 同步执行最后释放；若释放失败，停止路径仍会重排计时器，与退出阶段“取消调度”的表述不完全一致。 | 退出阶段记录未结清 ID 后停止重排，释放失败交系统进程回收处理，并在日志中保留可追踪结果。 |
+| `P1-1` | `docs/STATUS.md:23` 将 v1.9.3 近轮全量失败写成「2 个用例共 3 次断言失败」，但本机 `f4ae58f` 复验记录为同一 2 个用例、7 次断言失败；同页 `docs/STATUS.md:28` 已记录更早轮次的 7 次。失败用例、行号与原因无漂移，仅事件频次描述与当前同环境基线不一致。 | 合入后由状态维护者把该行基线频次改为 7，并注明记录轮次；避免后续盲审把同一既有波动误判为新增回归。 |
 
-## 裁决
+## 教训与后续复核要点
 
-**PASS。**
-
-本次增量满足阻止休眠契约的主路径、状态机、入口和测试要求；受保护路径零改动，版本一致，敏感扫描通过。全量失败仅限两个既有基线用例，新增与关联测试全部通过。两个 `P1` 建议可在后续小步重构或集成收口时处理，不构成回归阻断。
-
-## 后续复核要点
-
-1. 在隔离 arm64 应用记录菜单、首页、工作台、设置、命令面板和自定义热键切换的 `pmset -g assertions` 明细；按拥有进程 PID 与断言名称过滤，核对助手进程零条。
-2. 核对仅系统与屏幕常亮的断言类型、切模式保持截止时刻、自然到期、改时长、主动睡眠唤醒和显示器热插拔。
-3. 每次重开后分别手动关闭、停用模块、确认恢复默认、正常退出和强制终止，验证零残留；重启只恢复选择和自定绑定。
-4. 发布前执行签名包解包、仓外受限词表、净室重建、签名载荷与重新归档一致性验收，并交老板完成视觉与操作终审。
+1. 全量基线应同时记录“失败用例数”和“断言事件数”，并在同一次环境复验中保留窗口编号变化；只凭频次或事件数比较会把宿主隔离波动误读为回归。
+2. 发布净室仍未在本轮提供仓外受限词表、签名包解包与重建产物；`--scan` 通过只代表仓库文本初筛，不能替代 A 档发布净室验收。
+3. 合入后仍需老板完成隔离 arm64 候选、双宽视觉、蓝牙抢麦、外接拔插、睡眠唤醒、关闭/停用/退出后的手动输入保留和权限弹窗实测。
