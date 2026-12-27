@@ -35,8 +35,11 @@ final class WorkspaceNavigationTests: XCTestCase {
     }
 
     func testSearchRecognizesPinyinSynonymsAndKeySymbolsWithoutOpeningServices() {
-        let app = AppDelegate()
-        defer { app.shortcuts.shutdown() }
+        let micPinSuite = "WorkspaceNavigationTests.MicPin." + UUID().uuidString
+        let micPinDefaults = UserDefaults(suiteName: micPinSuite)!
+        let stubMicPin = MicPin(defaults: micPinDefaults, hal: NoopMicPinHAL())
+        let app = AppDelegate(micPin: stubMicPin)
+        defer { app.micPin.shutdown(); micPinDefaults.removePersistentDomain(forName: micPinSuite); app.shortcuts.shutdown() }
         for (query, command) in [
             ("fanyi", WorkspaceCommand.page(.translation)), ("ＦＹ", .page(.translation)),
             ("jietuquzi", .tool(.regionOCR)), ("识别 文字", .tool(.regionOCR)),
@@ -63,6 +66,25 @@ final class WorkspaceNavigationTests: XCTestCase {
         XCTAssertEqual(PreferencePage.matching("系统 日志").first, .data)
         XCTAssertEqual(PreferencePage.matching("快捷键").first, .shortcuts)
         XCTAssertEqual(PreferencePage.matching("麦克风").first, .permissions)
+        XCTAssertTrue(PreferencePage.matching("麦克风").contains(.micPin))
+        for query in ["定音", "麦克风", "输入设备", "蓝牙", "爆音"] {
+            let matches = WorkspaceCommand.results(for: query, in: app)
+            XCTAssertTrue(matches.contains(.tool(.micPin)), query)
+            XCTAssertTrue(matches.contains(.page(.micPin)), query)
+            XCTAssertTrue(matches.contains(.settingsPage("定音")), query)
+            XCTAssertTrue(MenuCommand.tool(.micPin).matches(query.split(separator: " ")), query)
+        }
+        app.disabled = [ToolAction.micPin.module]
+        app.micPin.setEnabled(false)
+        for query in ["定音", "麦克风", "输入设备", "蓝牙", "爆音"] {
+            let matches = WorkspaceCommand.results(for: query, in: app)
+            XCTAssertFalse(matches.contains(.tool(.micPin)), query)
+            XCTAssertTrue(matches.contains(.page(.micPin)), query)
+            XCTAssertTrue(matches.contains(.settingsPage("定音")), query)
+        }
+        app.disabled = []
+        app.micPin.setEnabled(true)
+        XCTAssertTrue(WorkspaceCommand.results(for: "定音", in: app).contains(.tool(.micPin)))
         XCTAssertEqual(PreferencePage.matching("截图").first, .capture)
         XCTAssertTrue(PreferencePage.matching("矩形").contains(.capture))
         XCTAssertTrue(PreferencePage.matching("标注").contains(.capture))
@@ -103,6 +125,8 @@ final class WorkspaceNavigationTests: XCTestCase {
         }
         let hotkeys = WorkspacePage.allCases.map(\.shortcutKey).filter { !$0.isEmpty }
         XCTAssertFalse(hotkeys.contains("0"), "⌘0 需保留给打开主界面")
+        XCTAssertEqual(hotkeys, ["1", "2", "3", "4", "5", "6", "7", "8", "9"])
+        XCTAssertTrue(WorkspacePage.micPin.shortcutKey.isEmpty)
         XCTAssertEqual(Set(hotkeys).count, hotkeys.count)
         let layouts = WindowCommand.allCases.map { WorkspaceCommand.tool(.window($0)) }
         let search = CommandSearch("左上四分屏")
@@ -133,4 +157,13 @@ final class WorkspaceNavigationTests: XCTestCase {
             XCTAssertTrue(step.instructions(for: state).isEmpty)
         }
     }
+}
+
+@MainActor
+private final class NoopMicPinHAL: MicPinHAL {
+    func devices() async throws -> [MicPinDevice] { [] }
+    func defaultInput() async throws -> UInt32? { nil }
+    func setDefaultInput(_ device: MicPinDevice) async throws {}
+    func startListening(_ send: @escaping @Sendable (MicPinEvent) -> Void) throws {}
+    func stopListening() {}
 }

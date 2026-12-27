@@ -15,6 +15,9 @@ struct WorkspaceHome: View {
                     if app.enabled(.keepAwake) {
                         HomeKeepAwakeRow(app: app, keepAwake: app.keepAwake)
                     }
+                    if app.enabled(.micPin) {
+                        HomeMicPinRow(app: app, micPin: app.micPin)
+                    }
                     if app.enabled(.transfer), app.transferActive, let controller = app.existingTransfer {
                         Button { app.showWorkspace(.transfer) } label: {
                             TransferConnectionLabel(model: controller)
@@ -327,6 +330,89 @@ private struct HomeKeepAwakeRow: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("阻止休眠")
         .accessibilityIdentifier("workspace.home.keepAwake")
+    }
+}
+
+private struct HomeMicPinRow: View {
+    @ObservedObject var app: AppDelegate
+    @ObservedObject var micPin: MicPin
+
+    var body: some View {
+        let state = micPin.state
+        let badge = MicPinPresentation.badge(for: state)
+        let hasTarget = state.targetUID != nil
+        let active = hasTarget && state.autoKeep
+        let detail = MicPinPresentation.detailLine(for: state)
+        let summary = MicPinPresentation.statusSummary(for: state)
+        let toggleTitle = MicPinPresentation.toggleTitle(for: state)
+        let toggleLabel = MicPinPresentation.toggleAccessibilityLabel(for: state)
+        return HandworkCard(padding: 0) {
+            HStack(spacing: 10) {
+                Image(systemName: MicPinPresentation.iconName(for: state))
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(badge.tone.ink)
+                    .frame(width: 30, height: 30)
+                    .background(badge.tone.fill, in: HandworkStyle.shape(HandworkStyle.Radius.button))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text("定音")
+                            .font(HandworkStyle.rowTitle)
+                            .foregroundStyle(HandworkStyle.textPrimary)
+                            .lineLimit(1)
+                        HandworkBadge(text: badge.text, tone: badge.tone, dot: true)
+                            .fixedSize()
+                    }
+                    Text(verbatim: detail)
+                        .font(HandworkStyle.caption)
+                        .foregroundStyle(badge.tone == .neutral ? HandworkStyle.textSecondary : badge.tone.ink)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                Spacer(minLength: 6)
+                if active {
+                    Button(toggleTitle) {
+                        app.invoke(.micPin)
+                    }
+                    .buttonStyle(HandworkSecondaryButtonStyle())
+                    .controlSize(.small)
+                    .fixedSize()
+                    .accessibilityLabel(toggleLabel)
+                    .accessibilityValue(summary)
+                    .accessibilityIdentifier("workspace.home.micPin.toggle")
+                } else {
+                    Button(toggleTitle) {
+                        app.invoke(.micPin)
+                    }
+                    .buttonStyle(HandworkPrimaryButtonStyle())
+                    .controlSize(.small)
+                    .fixedSize()
+                    .accessibilityLabel(toggleLabel)
+                    .accessibilityValue(summary)
+                    .accessibilityIdentifier("workspace.home.micPin.toggle")
+                }
+
+                Button {
+                    app.navigate(to: .micPin)
+                } label: {
+                    HStack(spacing: 3) {
+                        Text("详情")
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9.5, weight: .semibold))
+                    }
+                }
+                .buttonStyle(HandworkSecondaryButtonStyle())
+                .controlSize(.small)
+                .fixedSize()
+                .accessibilityLabel("打开定音详情")
+                .accessibilityIdentifier("workspace.home.micPin.detail")
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("定音")
+        .accessibilityIdentifier("workspace.home.micPin")
     }
 }
 

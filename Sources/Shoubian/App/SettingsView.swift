@@ -5,7 +5,7 @@ import SwiftUI
 enum PreferencePage: String, CaseIterable {
     case general = "通用", shortcuts = "快捷键", modules = "模块", permissions = "权限"
     case ai = "AI 服务", routing = "智能路由", finder = "右键助手"
-    case windows = "窗口管理", capture = "截图", clipboard = "剪贴板", translation = "翻译", cleanMode = "清洁模式", keepAwake = "阻止休眠", data = "数据", about = "关于"
+    case windows = "窗口管理", capture = "截图", clipboard = "剪贴板", translation = "翻译", cleanMode = "清洁模式", keepAwake = "阻止休眠", micPin = "定音", data = "数据", about = "关于"
 
     var symbol: String {
         switch self {
@@ -22,6 +22,7 @@ enum PreferencePage: String, CaseIterable {
         case .translation: "character.bubble"
         case .cleanMode: "keyboard"
         case .keepAwake: ToolAction.keepAwake.symbol
+        case .micPin: ToolAction.micPin.symbol
         case .data: "externaldrive"
         case .about: "info.circle"
         }
@@ -42,6 +43,7 @@ enum PreferencePage: String, CaseIterable {
         case .translation: "默认译文 目标语言 划词翻译 翻译服务 同时对照 选中图标 翻译小图标 浮标 鼠标选词 EasyDict"
         case .cleanMode: "清洁模式 清洁 键盘 擦屏 锁定键盘 clean mode"
         case .keepAwake: "阻止休眠 防休眠 休眠 常亮 唤醒 咖啡因 keep awake"
+        case .micPin: "定音 麦克风 输入设备 蓝牙 爆音"
         case .data: "本地存储 导出 备份 系统运行日志 日志目录 恢复默认 重置 数据目录"
         case .about: "关于设置 版本 检查更新 软件更新 升级 诊断信息 反馈 GitHub"
         }
@@ -59,7 +61,7 @@ private enum PreferenceGroup: String, CaseIterable {
     var pages: [PreferencePage] {
         switch self {
         case .preferences: [.general, .shortcuts, .modules, .permissions, .ai]
-        case .features: [.windows, .capture, .clipboard, .translation, .finder, .routing, .cleanMode, .keepAwake]
+        case .features: [.windows, .capture, .clipboard, .translation, .finder, .routing, .cleanMode, .keepAwake, .micPin]
         case .maintenance: [.data, .about]
         }
     }
@@ -394,6 +396,8 @@ struct SettingsView: View {
             CleanModePresentation.settingsSection(app: app)
         case .keepAwake:
             KeepAwakePresentation.settingsSection(app: app)
+        case .micPin:
+            MicPinPresentation.settingsSection(app: app)
         case .data:
             PreferenceCard("本地存储概况") { LocalStorageOverview() }
             PreferenceCard("系统运行日志") {
