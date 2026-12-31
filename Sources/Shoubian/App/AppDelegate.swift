@@ -14,12 +14,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     let organizer: OrganizerController
     let cleanMode: CleanMode
     let keepAwake: KeepAwake
+    let micPin: MicPin
     private var keepAwakeSubscription: AnyCancellable?
 
-    init(organizer: OrganizerController? = nil, cleanMode: CleanMode? = nil, keepAwake: KeepAwake? = nil) {
+    init(organizer: OrganizerController? = nil, cleanMode: CleanMode? = nil, keepAwake: KeepAwake? = nil, micPin: MicPin? = nil) {
         self.organizer = organizer ?? OrganizerController()
         self.cleanMode = cleanMode ?? CleanMode()
         self.keepAwake = keepAwake ?? KeepAwake()
+        self.micPin = micPin ?? MicPin()
         super.init()
         keepAwakeSubscription = self.keepAwake.$state.sink { [weak self] _ in self?.refreshItem() }
     }
@@ -153,7 +155,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             syncSelectionTranslationIcon()
         }
     }
-    let modules = ["快捷剪贴板","截图与贴图","本机翻译","待办与笔记","录屏与录音","网络代理","窗口管理","显示器亮度","局域网快传", ToolAction.cleanMode.module, ToolAction.keepAwake.module]
+    let modules = ["快捷剪贴板","截图与贴图","本机翻译","待办与笔记","录屏与录音","网络代理","窗口管理","显示器亮度","局域网快传", ToolAction.cleanMode.module, ToolAction.keepAwake.module, ToolAction.micPin.module]
 
     func observeCleanModeIssues(present: @escaping @MainActor (CleanModeIssue) -> Void) {
         cleanMode.onIssue = { [weak self] issue in
@@ -179,6 +181,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         cleanMode.setEnabled(enabled(.cleanMode))
         observeCleanModeIssues(present: CleanModePresentation.present)
         keepAwake.setEnabled(enabled(.keepAwake))
+        micPin.setEnabled(enabled(.micPin))
         keepAwake.onIssue = { [weak self] issue in
             KeepAwakePresentation.present(issue)
             self?.settingMessage = KeepAwakePresentation.message(for: issue)
@@ -389,6 +392,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         AppLog.info("System", "系统已唤醒", metadata: ["relayActive": String(relayActive)])
         mouseScroll.refresh(rebuild: true)
         keepAwake.reconcile()
+        micPin.reconcile()
         existingTransfer?.setDiscoveryPaused(false)
         existingTransfer?.refreshNetwork()
     }
@@ -400,6 +404,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc private func screensDidWake(_ note: Notification) {
         AppLog.debug("System", "显示器已唤醒")
         keepAwake.reconcile()
+        micPin.reconcile()
         existingTransfer?.setDiscoveryPaused(false)
     }
     func invoke(_ action: ToolAction) {
@@ -425,6 +430,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             showWorkspace(.transfer)
         case .cleanMode: cleanMode.start()
         case .keepAwake: keepAwake.toggle()
+        case .micPin:
+            if micPin.state.targetUID == nil { showWorkspace(.micPin) }
+            else { micPin.setAutoKeep(!micPin.state.autoKeep) }
         }
     }
     func translateSelection(in application: NSRunningApplication?) {
@@ -455,6 +463,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if on { disabled.remove(name) } else { disabled.insert(name) }
         if name == ToolAction.cleanMode.module { cleanMode.setEnabled(on) }
         if name == ToolAction.keepAwake.module { keepAwake.setEnabled(on) }
+        if name == ToolAction.micPin.module { micPin.setEnabled(on) }
         prefs.set(disabled.sorted(),forKey:"modules.disabled")
         if !on && name == ToolAction.brightness.module {
             brightnessController?.stop()
@@ -825,6 +834,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         guard ask.runModal() == .alertSecondButtonReturn else { return }
         cleanMode.stop()
         keepAwake.reset()
+        micPin.reset()
         appearance = "跟随系统"; applyAppearance(); menuTitle = false
         hideDockOnMinimize = false
         selectionTranslationIcon = false
@@ -927,6 +937,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         return .terminateNow
     }
     func applicationWillTerminate(_ notification: Notification) {
+        micPin.shutdown()
         keepAwake.shutdown()
         cleanMode.shutdown()
         AppLog.info("App", "应用即将退出", metadata: ["relayActive": String(relayActive)], sync: true)

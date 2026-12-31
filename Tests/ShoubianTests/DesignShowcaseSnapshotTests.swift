@@ -1,6 +1,7 @@
 import AppKit
 import Carbon
 import Combine
+import CoreAudio
 import FinderMenuKit
 import QuartzCore
 import SwiftUI
@@ -20,7 +21,7 @@ final class DesignShowcaseSnapshotTests: XCTestCase {
         ("general", "通用"), ("shortcuts", "快捷键"), ("modules", "模块"),
         ("permissions", "权限"), ("clipboard", "剪贴板"), ("translation", "翻译"),
         ("routing", "智能路由"), ("ai", "AI 服务"), ("finder", "右键助手"),
-        ("windows", "窗口管理"), ("capture", "截图"), ("cleanMode", "清洁模式"), ("keepAwake", "阻止休眠"), ("data", "数据"), ("about", "关于")
+        ("windows", "窗口管理"), ("capture", "截图"), ("cleanMode", "清洁模式"), ("keepAwake", "阻止休眠"), ("micPin", "定音"), ("data", "数据"), ("about", "关于")
     ]
 
     private enum Theme: String, CaseIterable {
@@ -133,16 +134,27 @@ final class DesignShowcaseSnapshotTests: XCTestCase {
 
         let library = support.appendingPathComponent("Shoubian", isDirectory: true)
         let desk = OrganizerController(database: library.appendingPathComponent("organizer.sqlite"))
-        let app = AppDelegate(organizer: desk)
+        let micPinSuite = "Shoubian.DesignAudit.MicPin." + UUID().uuidString
+        let micPinDefaults = try XCTUnwrap(UserDefaults(suiteName: micPinSuite))
+        let demoHAL = DesignAuditMicPinHAL()
+        let demoMicPin = MicPin(defaults: micPinDefaults, hal: demoHAL)
+        demoMicPin.setEnabled(true)
+        let app = AppDelegate(organizer: desk, micPin: demoMicPin)
         let menu = MenuPanel(defaults: defaults)
         menu.app = app
         defer {
+            demoMicPin.shutdown()
+            micPinDefaults.removePersistentDomain(forName: micPinSuite)
             app.clip.shutdown()
             app.capture.shutdown()
             app.existingRelay?.shutdown()
             app.brightness.stop()
             app.shortcuts.shutdown()
         }
+        try await waitUntil("定音示例设备未加载。") { demoMicPin.state.devices.count == demoHAL.list.count }
+        demoMicPin.selectTarget(uid: demoHAL.list[1].uid)
+        demoMicPin.setAutoKeep(true)
+        try await waitUntil("定音示例状态未就绪。") { demoMicPin.state.phase == .pinned }
         let now = Date()
         try seedOrganizer(desk, now: now)
         let proof = try paperProof()
@@ -597,4 +609,24 @@ final class DesignShowcaseSnapshotTests: XCTestCase {
         }
         return try XCTUnwrap(context.makeImage())
     }
+}
+
+@MainActor
+private final class DesignAuditMicPinHAL: MicPinHAL {
+    let list = [
+        MicPinDevice(id: 1, uid: "audit-builtin", name: "MacBook Pro 内建麦克风",
+                     transport: kAudioDeviceTransportTypeBuiltIn, inputChannels: 1, isAlive: true, canBeDefault: true),
+        MicPinDevice(id: 2, uid: "audit-usb", name: "USB 桌面麦克风",
+                     transport: kAudioDeviceTransportTypeUSB, inputChannels: 2, isAlive: true, canBeDefault: true),
+        MicPinDevice(id: 3, uid: "audit-bt", name: "Studio 蓝牙耳机",
+                     transport: kAudioDeviceTransportTypeBluetooth, inputChannels: 1, isAlive: true, canBeDefault: true)
+    ]
+    var current: UInt32? = 2
+    private var receiver: (@Sendable (MicPinEvent) -> Void)?
+
+    func devices() async throws -> [MicPinDevice] { list }
+    func defaultInput() async throws -> UInt32? { current }
+    func setDefaultInput(_ device: MicPinDevice) async throws { current = device.id }
+    func startListening(_ send: @escaping @Sendable (MicPinEvent) -> Void) throws { receiver = send }
+    func stopListening() { receiver = nil }
 }

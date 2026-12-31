@@ -72,6 +72,9 @@ final class ProxyAndShortcutTests: XCTestCase {
         XCTAssertEqual(ToolAction.capture.initial?.display, "⌃⌥A")
         XCTAssertEqual(ToolAction.selectionTranslation.initial?.display, "⌃⌥S")
         XCTAssertNil(ToolAction.clipboard.initial)
+        XCTAssertNil(ToolAction.micPin.initial)
+        XCTAssertEqual(ToolAction.tools.last, .micPin)
+        XCTAssertEqual(ToolAction.tools.filter { $0 == .micPin }.count, 1)
         XCTAssertTrue(KeyChord(code: UInt32(kVK_ANSI_A), modifiers: UInt32(controlKey | optionKey), label: "a").sameBinding(ToolAction.capture.initial!))
     }
 }

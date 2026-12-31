@@ -70,7 +70,7 @@ struct MenuContent: View {
 
     private let toolboxActions: [ToolAction] = [
         .capture, .clipboard, .selectionTranslation, .regionTranslation, .regionOCR,
-        .recording, .audioRecording, .translate, .pins, .todo, .notes, .transfer, .cleanMode, .keepAwake
+        .recording, .audioRecording, .translate, .pins, .todo, .notes, .transfer, .cleanMode, .keepAwake, .micPin
     ]
     private var searching: Bool { model.editing == "搜索" }
     private var hasTasks: Bool { app.enabled(.todo) }
@@ -246,7 +246,7 @@ struct MenuContent: View {
     }
 
     @ViewBuilder private var toolsView: some View {
-        let tools = toolboxActions.filter { $0 != .transfer && $0 != .keepAwake && app.enabled($0) }
+        let tools = toolboxActions.filter { $0 != .transfer && $0 != .keepAwake && $0 != .micPin && app.enabled($0) }
         let hasWindows = app.enabled(.window(.left))
         if !tools.isEmpty || hasWindows {
             VStack(spacing: 0) {
@@ -294,6 +294,12 @@ struct MenuContent: View {
                 invoke(.keepAwake)
             }
         }
+        if app.enabled(.micPin) {
+            MenuMicPinRow(micPin: app.micPin, shortcut: keys.workspaceShortcut(for: .micPin),
+                          error: keys.errors[.micPin], resized: model.resizeToContent) {
+                invoke(.micPin)
+            }
+        }
         if app.enabled(.proxy) {
             MenuHoverButton { model.begin("网络代理") } label: { hovered in
                 HStack(spacing: 7) {
@@ -312,7 +318,7 @@ struct MenuContent: View {
                 .modifier(MenuCard(fill: hovered ? HandworkStyle.softAccent : HandworkStyle.surface))
             }.accessibilityLabel("网络代理").help("代理状态与控制")
         }
-        if tools.isEmpty && !hasWindows && !app.enabled(.brightness) && !app.enabled(.proxy) && !app.enabled(.transfer) && !app.enabled(.keepAwake) {
+        if tools.isEmpty && !hasWindows && !app.enabled(.brightness) && !app.enabled(.proxy) && !app.enabled(.transfer) && !app.enabled(.keepAwake) && !app.enabled(.micPin) {
             HandworkEmptyState(symbol: "square.grid.2x2", title: "暂无已启用的工具", actionTitle: "管理模块") {
                 model.close(restore: false)
                 app.showSettings(page: "模块")
@@ -337,7 +343,10 @@ struct MenuContent: View {
     private func toolCell(_ tool: ToolAction, selected: Bool = false) -> some View {
         let proxy = tool == .proxy ? ProxyActivity(app) : nil
         let awakeState = tool == .keepAwake ? app.keepAwake.state : nil
-        let statusLabel = proxy?.label ?? awakeState.map(KeepAwakePresentation.compactSummary(for:))
+        let micPinState = tool == .micPin ? app.micPin.state : nil
+        let statusLabel = proxy?.label
+            ?? awakeState.map(KeepAwakePresentation.compactSummary(for:))
+            ?? micPinState.map(MicPinPresentation.compactSummary(for:))
         let title = searching ? WorkspaceCommand.tool(tool).title : tool.title
         return MenuHoverButton { invoke(tool) } label: { hovered in
             toolRow(title, symbol: tool.symbol, hovered: hovered, selected: selected) {
@@ -345,6 +354,9 @@ struct MenuContent: View {
                     proxy.dot
                 } else if let awakeState, awakeState.phase != .idle {
                     Circle().fill(awakeState.phase == .stopping ? HandworkStyle.warningInk : HandworkStyle.inkAccent)
+                        .frame(width: 6, height: 6).accessibilityHidden(true)
+                } else if let micPinState, micPinState.phase != .disabled && micPinState.phase != .unselected && micPinState.phase != .off {
+                    Circle().fill(MicPinPresentation.badge(for: micPinState).tone.ink)
                         .frame(width: 6, height: 6).accessibilityHidden(true)
                 }
                 shortcutBadge(for: tool)
@@ -750,7 +762,16 @@ struct MenuContent: View {
         guard app.enabled(action) else { return }
         if action == .proxy { model.begin("网络代理"); return }
         let target = model.prior
-        model.close(restore: action != .recording && action != .audioRecording)
+        let restoresPrior: Bool
+        switch action {
+        case .recording, .audioRecording:
+            restoresPrior = false
+        case .micPin:
+            restoresPrior = app.micPin.state.targetUID != nil
+        default:
+            restoresPrior = true
+        }
+        model.close(restore: restoresPrior)
         if case .window(let command) = action { app.windows.perform(command, on: target) }
         else if action == .selectionTranslation { app.translateSelection(in: target) }
         else { app.invoke(action) }
@@ -992,6 +1013,87 @@ private struct MenuKeepAwakeRow: View {
         .accessibilityHint(error ?? shortcut ?? "")
         .help(["阻止休眠", summary, shortcut, error].compactMap { $0 }.joined(separator: "  "))
         .onChange(of: state.phase) { resized() }
+    }
+}
+
+private struct MenuMicPinRow: View {
+    @ObservedObject var micPin: MicPin
+    let shortcut: String?
+    let error: String?
+    let resized: () -> Void
+    let action: () -> Void
+
+    var body: some View {
+        let state = micPin.state
+        let badge = MicPinPresentation.badge(for: state)
+        let hasTarget = state.targetUID != nil
+        let active = hasTarget && state.autoKeep
+        let subtitle: String = {
+            if state.phase == .fallback { return "临时回退（内建麦克风）" }
+            if state.targetIsOffline, let offline = MicPinPresentation.offlineRowText(for: state) { return offline }
+            if let name = MicPinPresentation.targetDisplayName(for: state) { return name }
+            return MicPinPresentation.phaseTitle(for: state.phase)
+        }()
+        let summary = MicPinPresentation.statusSummary(for: state)
+        let toggleLabel = MicPinPresentation.toggleAccessibilityLabel(for: state)
+        return MenuHoverButton(action: action) { hovered in
+            HStack(spacing: 8) {
+                Image(systemName: MicPinPresentation.iconName(for: state))
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(badge.tone == .neutral ? (hovered ? HandworkStyle.inkAccent : HandworkStyle.textSecondary) : badge.tone.ink)
+                    .frame(width: 16)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(spacing: 5) {
+                        Text("定音").font(.system(size: 12.5, weight: .medium)).lineLimit(1).fixedSize()
+                        if let shortcut {
+                            HandworkKeycap(text: shortcut)
+                        } else if error != nil {
+                            Image(systemName: "exclamationmark.circle").font(.caption).foregroundStyle(.orange)
+                        }
+                    }
+                    Text(verbatim: subtitle)
+                        .font(HandworkStyle.micro)
+                        .foregroundStyle(state.phase == .fallback || state.targetIsOffline ? HandworkStyle.warningInk : HandworkStyle.textSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                Spacer(minLength: 4)
+                Text(verbatim: hasTarget ? badge.text : "选择")
+                    .font(HandworkStyle.caption)
+                    .foregroundStyle(badge.tone == .neutral ? HandworkStyle.textSecondary : badge.tone.ink)
+                    .lineLimit(1)
+                    .fixedSize()
+                if hasTarget {
+                    Capsule()
+                        .fill(active ? HandworkStyle.accent : HandworkStyle.surfaceElevated)
+                        .frame(width: 28, height: 16)
+                        .overlay {
+                            Capsule().strokeBorder(active ? HandworkStyle.accent.opacity(0.45) : HandworkStyle.strokeStrong, lineWidth: 0.5)
+                        }
+                        .overlay(alignment: active ? .trailing : .leading) {
+                            Circle().fill(active ? .white : HandworkStyle.textSecondary)
+                                .frame(width: 12, height: 12)
+                                .padding(.horizontal, 2)
+                        }
+                        .accessibilityHidden(true)
+                } else {
+                    Image(systemName: "chevron.right")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(.horizontal, 11).padding(.vertical, 7).frame(minHeight: 34)
+            .modifier(MenuCard(fill: hovered ? HandworkStyle.softAccent : HandworkStyle.surface))
+        }
+        .accessibilityLabel(toggleLabel)
+        .accessibilityValue(summary)
+        .accessibilityHint(error ?? shortcut ?? "")
+        .help(["定音", summary, subtitle, shortcut, error].compactMap { $0 }.joined(separator: "  "))
+        .onChange(of: state.phase) { resized() }
+        .onChange(of: state.targetUID) { resized() }
+        .onChange(of: state.targetIsOffline) { resized() }
     }
 }
 
